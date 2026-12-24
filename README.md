@@ -76,8 +76,8 @@ bin/dev-tmux.sh stop
 Full-screen sizing in `bin/dev-tmux.sh`:
 - Creates the detached session with your current terminal dimensions (`tput cols` × `tput lines`, fallback `120×40`) instead of tmux's default `80×24`.
 - Applies `window-size latest`, `aggressive-resize on`, and `status off` on the `vangogh` session so the Textual TUI fills the entire viewport with no tmux status bar stealing a row.
-- Writes a clean `/tmp/vangogh-run.sh` launcher script (avoiding nested `printf '%q'` escaping issues in `tmux new-session`) and runs `app.py` directly on the tmux PTY without piping stdout through `tee`, so Textual receives native terminal sizing and `SIGWINCH` resizes cleanly.
-- Records start/exit timestamps, exit codes, and stderr to `/tmp/vangogh-tmux.log`.
+- Writes a clean `/tmp/vangogh-run.sh` launcher script and runs `app.py` with **both stdout and stderr attached directly to the tmux PTY** (no `tee` pipe and no `2>>` redirect), because Textual needs native TTY access for full-screen rendering and `SIGWINCH` resizing.
+- Records launcher start/exit timestamps and exit codes to `/tmp/vangogh-tmux.log`.
 - Uses `tmux attach -d -t vangogh` so attaching from a larger terminal detaches older smaller clients and owns the full viewport. Press `Ctrl-b d` to detach at any time.
 
 ## TUI Key Bindings

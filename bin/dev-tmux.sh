@@ -85,7 +85,7 @@ export VANGOGH_PIXEL_PIN="\${VANGOGH_PIXEL_PIN:-18}"
 export VANGOGH_HALL_PIN="\${VANGOGH_HALL_PIN:-27}"
 cd "${PI_DIR}" || exit 1
 echo "[\$(date -Is)] Starting app.py (\$(tput cols 2>/dev/null || echo ?)x\$(tput lines 2>/dev/null || echo ?))" >>"${LOG_FILE}"
-"${VENV_PY}" "${PI_DIR}/app.py" 2>>"${LOG_FILE}"
+"${VENV_PY}" "${PI_DIR}/app.py"
 rc=\$?
 echo "[\$(date -Is)] app.py exited with code \${rc}" >>"${LOG_FILE}"
 exit "\$rc"
