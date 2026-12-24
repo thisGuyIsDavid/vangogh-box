@@ -1,6 +1,7 @@
 from textual.widgets import DataTable
 
-from state import BoxState, FLAG_SPECS
+from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS
+
 
 class FlagRack(DataTable):
     """Tabular readout of tracked BoxState flags driven by FLAG_SPECS."""
@@ -27,6 +28,9 @@ class FlagRack(DataTable):
             if row_key is None:
                 continue
             active = bool(state.flags.get(spec.key, False))
-            label = "YES" if active else "NO"
+            if active and spec.key in NOTIFICATION_KEYS:
+                count = state.notification_counts.get(spec.key, 0)
+                label = f"YES ({count})" if count > 0 else "YES"
+            else:
+                label = "YES" if active else "NO"
             self.update_cell(row_key, self._state_col_key, label)
-

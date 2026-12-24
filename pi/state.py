@@ -22,6 +22,9 @@ FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("ringing", "RINGING", default=False, ttl_seconds=30.0),
     FlagSpec("door_open", "DOOR", default=False, ttl_seconds=120.0),
     FlagSpec("cochlear", "COCHLEAR", default=False, ttl_seconds=None),
+    FlagSpec("unread_text", "TEXT", default=False, ttl_seconds=None),
+    FlagSpec("missed_call", "MISSED", default=False, ttl_seconds=None),
+    FlagSpec("voicemail", "VOICEMAIL", default=False, ttl_seconds=None),
     FlagSpec("serial_alive", "XIAO", default=False, ttl_seconds=None),
     FlagSpec("ble_connected", "BLE", default=False, ttl_seconds=None),
 )
@@ -33,6 +36,7 @@ FLAG_TTLS: dict[str, float] = {
     for spec in FLAG_SPECS
     if spec.ttl_seconds is not None
 }
+NOTIFICATION_KEYS: tuple[str, ...] = ("unread_text", "missed_call", "voicemail")
 
 
 @dataclass
@@ -41,6 +45,9 @@ class BoxState:
 
     flags: dict[str, bool] = field(
         default_factory=lambda: {spec.key: spec.default for spec in FLAG_SPECS}
+    )
+    notification_counts: dict[str, int] = field(
+        default_factory=lambda: {key: 0 for key in NOTIFICATION_KEYS}
     )
     last_api_source: str | None = None
     last_heartbeat_mono: float | None = None
@@ -62,6 +69,44 @@ class BoxState:
         if wall_ts is not None:
             self.last_heartbeat_ts = wall_ts
 
+    def record_notification(self, key: str) -> dict[str, bool]:
+        """Increment a notification counter and mark its flag active."""
+        if key not in NOTIFICATION_KEYS:
+            return {}
+        self.notification_counts[key] = self.notification_counts.get(key, 0) + 1
+        was_active = bool(self.flags.get(key, False))
+        self.flags[key] = True
+        # Always return key so UI refreshes the updated count.
+        return {key: True} if not was_active or self.notification_counts[key] > 0 else {}
+
+    def decrement_notification(self, key: str) -> dict[str, bool]:
+        """Decrement a notification counter and clear its flag when it reaches zero."""
+        if key not in NOTIFICATION_KEYS:
+            return {}
+        current = max(0, self.notification_counts.get(key, 0) - 1)
+        self.notification_counts[key] = current
+        new_active = current > 0
+        self.flags[key] = new_active
+        return {key: new_active}
+
+    def clear_notifications(
+        self,
+        keys: tuple[str, ...] | list[str] | None = None,
+    ) -> dict[str, bool]:
+        """Clear notification flags and reset their counts to zero."""
+        targets = NOTIFICATION_KEYS if keys is None else tuple(keys)
+        changed: dict[str, bool] = {}
+        for key in targets:
+            if key not in NOTIFICATION_KEYS:
+                continue
+            had_count = self.notification_counts.get(key, 0) > 0
+            was_active = bool(self.flags.get(key, False))
+            self.notification_counts[key] = 0
+            self.flags[key] = False
+            if had_count or was_active:
+                changed[key] = False
+        return changed
+
     def apply_flags(self, patch: dict[str, object]) -> dict[str, bool]:
         """Apply boolean updates for known FLAG_KEYS and return only changed entries."""
         changed: dict[str, bool] = {}
@@ -71,6 +116,8 @@ class BoxState:
             if self.flags.get(key) != value:
                 self.flags[key] = value
                 changed[key] = value
+            if key in NOTIFICATION_KEYS and not value:
+                self.notification_counts[key] = 0
         return changed
 
     def to_dict(self) -> dict[str, object]:
@@ -78,6 +125,7 @@ class BoxState:
         return {
             "flags": dict(self.flags),
             **self.flags,
+            "notification_counts": dict(self.notification_counts),
             "last_api_source": self.last_api_source,
             "last_heartbeat_ts": self.last_heartbeat_ts,
         }

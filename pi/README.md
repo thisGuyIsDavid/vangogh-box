@@ -8,14 +8,18 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
 - `yn(value: bool) -> str`: Formats booleans as `"YES"` / `"NO"`.
 - `FlagSpec(key, label, default=False, ttl_seconds=None)`: Immutable metadata record for each tracked flag.
 - `FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`: Central registry used by `BoxState`, `StateWatchdog`, `FlagRack`, and `VanGoghConsole`.
+- `NOTIFICATION_KEYS`: `("unread_text", "missed_call", "voicemail")`.
 - `BoxState`:
   - `flags: dict[str, bool]` — Canonical state map.
+  - `notification_counts: dict[str, int]` — Arrival counts for `unread_text`, `missed_call`, and `voicemail`.
   - `serial_alive: bool` — Property synced to `flags["serial_alive"]`.
   - `last_api_source: str | None` — Most recent sanitized `X-VanGogh-Source` header.
   - `last_heartbeat_mono: float | None`, `last_heartbeat_ts: str | None` — Last XIAO heartbeat timestamps.
   - `mark_heartbeat(mono_ts, wall_ts=None)` — Sets `serial_alive=True` and updates timestamps.
+  - `record_notification(key) -> dict[str, bool]` — Increments `notification_counts[key]` and sets `flags[key] = True`.
+  - `clear_notifications(keys=None) -> dict[str, bool]` — Resets counts to `0` and flags to `False` for the given notification keys (defaults to all `NOTIFICATION_KEYS`).
   - `apply_flags(patch) -> dict[str, bool]` — Applies boolean updates for known `FLAG_KEYS` and returns changed keys.
-  - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API.
+  - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API (includes `notification_counts`).
 
 ### `pixels.py`
 - `PixelConfig(pin=18, count=8, brightness=64, freq_hz=800_000, dma=10, invert=False, channel=0, frame_interval=0.05, dry_run=False)`
@@ -48,7 +52,12 @@ Mode priority (highest to lowest):
 - `XiaoSerialReader(state, port=DEFAULT_XIAO_PORT, baudrate=115200, reconnect_delay=1.5, on_flags_changed=None, on_log=None)`:
   - Reads JSON lines from the Seeed XIAO nRF52840 Sense with automatic reconnect.
   - `type == "status"` sets `ble_connected = (status == "CONNECTED")`.
-  - `type == "notification"` sets `ringing = True` for incoming/missed calls (`category_id in (1, 12)` or `"Incoming Call"` / `"Missed Call"`).
+  - `type == "notification"` classifies ANCS payloads via `_classify_notification(...)`:
+    - **Incoming Call** (`category_id == 1` or `"incoming call"` in `category`) → `ringing = True` (transient, 30s TTL).
+    - **Missed Call** (`category_id in (2, 12)` or `"missed call"` in `category`) → `missed_call = True` (latched, count incremented).
+    - **Voicemail** (`category_id == 3` or `"voicemail"` in `category` or `app_id`) → `voicemail = True` (latched, count incremented).
+    - **Unread Text** (`app_id` in `com.apple.MobileSMS` / `mobilesms` / `messages`, or `"message"`/`"sms"`/`"text"` in `category`, or `category_id == 4` with no non-SMS app hint) → `unread_text = True` (latched, count incremented).
+  - If a notification payload reports removal (`event_id` in `(2, "removed")` or `action == "removed"`), it decrements that category's count and clears the flag when the count reaches `0`.
   - Updates `state.mark_heartbeat(...)` and `state.serial_alive`.
 
 ### `api_server.py`
@@ -63,13 +72,14 @@ Mode priority (highest to lowest):
   - `expire_stale(state, now=None) -> dict[str, bool]` — Resets expired transient flags to `False`.
 
 ### `widgets/`
-- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`.
+- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`. Active notification flags with counts > 0 render as `YES (N)`.
 - `AlertFeed(RichLog)` (`feed.py`) — Timestamped, source-tagged event log.
 - Note: the legacy duplicate `widgets/rack.py` has been removed.
 
 ### `app.py`
 - `VanGoghConsole(App)`:
   - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
+  - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread texts, missed calls, and voicemails).
   - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.
   - Routes off-thread logs and XIAO flag updates safely through `call_from_thread(...)`.
   - Touches watchdog timestamps on active transient flag changes from API, XIAO, and Hall callbacks.

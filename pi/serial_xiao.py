@@ -1,3 +1,5 @@
+"""Serial JSON-line reader for Seeed XIAO nRF52840 Sense ANCS and status events."""
+
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
@@ -7,7 +9,7 @@ from typing import Any
 
 import serial_asyncio
 
-from state import BoxState
+from state import BoxState, NOTIFICATION_KEYS
 
 DEFAULT_XIAO_PORT = (
     "/dev/serial/by-id/usb-Seeed_Seeed_XIAO_nRF52840_Sense_C741E43E1BE6F237-if00"
@@ -16,6 +18,43 @@ DEFAULT_BAUD = 115200
 
 OnFlagsChanged = Callable[[dict[str, bool]], None]
 OnSerialLog = Callable[[str], None]
+
+_SMS_APP_IDS = frozenset({"com.apple.mobilesms", "mobilesms", "messages"})
+
+
+def _classify_notification(
+    category_id: Any,
+    category: str,
+    app_id: str,
+) -> str | None:
+    """Map ANCS notification fields to a Van Gogh Box flag key."""
+    cat_lower = category.strip().lower()
+    app_lower = app_id.strip().lower()
+
+    if category_id == 1 or "incoming call" in cat_lower:
+        return "ringing"
+    if category_id in (2, 12) or "missed call" in cat_lower:
+        return "missed_call"
+    if category_id == 3 or "voicemail" in cat_lower or "voicemail" in app_lower:
+        return "voicemail"
+    if (
+        app_lower in _SMS_APP_IDS
+        or "message" in cat_lower
+        or "sms" in cat_lower
+        or "text" in cat_lower
+        or (category_id == 4 and (not app_lower or "mobilesms" in app_lower))
+    ):
+        return "unread_text"
+    return None
+
+
+def _is_removal_event(payload: dict[str, Any], msg: dict[str, Any]) -> bool:
+    """Return True when an ANCS payload explicitly signals notification removal."""
+    event_id = payload.get("event_id", msg.get("event_id"))
+    action = str(payload.get("action", msg.get("action", ""))).strip().lower()
+    if isinstance(event_id, str) and event_id.strip().lower() == "removed":
+        return True
+    return event_id == 2 or action == "removed"
 
 
 class XiaoSerialReader:
@@ -130,6 +169,7 @@ class XiaoSerialReader:
         msg = message if isinstance(message, dict) else {}
 
         patch: dict[str, bool] = {}
+        changed: dict[str, bool] = {}
 
         if msg_type == "status":
             status = str(msg.get("status", "")).upper()
@@ -142,17 +182,22 @@ class XiaoSerialReader:
             app_id = str(payload.get("app_id", msg.get("app_id", "")))
             title = str(payload.get("title", msg.get("title", "")))
 
-            is_call = category_id in (1, 12) or category in (
-                "Incoming Call",
-                "Missed Call",
-            )
-            if is_call:
+            flag_key = _classify_notification(category_id, category, app_id)
+            removed = _is_removal_event(payload, msg)
+
+            if flag_key in NOTIFICATION_KEYS:
+                if removed:
+                    changed.update(self.state.decrement_notification(flag_key))
+                else:
+                    changed.update(self.state.record_notification(flag_key))
+            elif flag_key == "ringing" and not removed:
                 patch["ringing"] = True
 
             label = app_id or category or "ANCS"
-            self._log(f"[ANCS {label}] {title}".strip())
+            action_tag = "REMOVED " if removed else ""
+            self._log(f"[ANCS {action_tag}{label}] {title}".strip())
 
-        changed = self.state.apply_flags(patch)
+        changed.update(self.state.apply_flags(patch))
         if not was_alive:
             changed["serial_alive"] = True
 

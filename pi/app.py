@@ -69,6 +69,7 @@ class VanGoghConsole(App):
         ("q", "quit", "Quit"),
         ("c", "clear_alerts", "Clear Alerts"),
         ("r", "reset_transient", "Reset Alerts"),
+        ("u", "clear_notifications", "Clear Unread"),
     ]
 
     def __init__(self) -> None:
@@ -284,6 +285,13 @@ class VanGoghConsole(App):
         if changed:
             summary = ", ".join(f"{k}=NO" for k in changed)
             self._write_feed_event("ui", f"Cleared {summary}")
+            self._sync_ui_and_pixels(changed)
+
+    def action_clear_notifications(self) -> None:
+        changed = self.state.clear_notifications()
+        if changed:
+            summary = ", ".join(f"{k}=NO" for k in changed)
+            self._write_feed_event("ui", f"Cleared unread {summary}")
             self._sync_ui_and_pixels(changed)
 
 
