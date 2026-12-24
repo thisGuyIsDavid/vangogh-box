@@ -16,7 +16,7 @@ from api_server import StateApiServer
 from gpio_hall import HallConfig, HallSensorBridge
 from pixels import PixelConfig, PixelController
 from serial_xiao import XiaoSerialReader
-from state import BoxState, FLAG_SPECS, yn
+from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS, yn
 from watchdog import StateWatchdog
 from widgets import AlertFeed, CountBar, FlagRack
 
@@ -86,7 +86,7 @@ class VanGoghConsole(App):
         height: 1fr;
     }
     #flags {
-        width: 34;
+        width: 38;
         border: tall $primary;
     }
     #feed {
@@ -298,6 +298,8 @@ class VanGoghConsole(App):
         src = self.state.last_api_source or "none"
         banner_bits = [f"VAN GOGH BOX  |  {mode}", f"LAST:{src}"]
         for spec in FLAG_SPECS:
+            if spec.key in NOTIFICATION_KEYS:
+                continue
             val = yn(bool(self.state.flags.get(spec.key, False)))
             banner_bits.append(f"{spec.label}={val}")
         mode_classes = {

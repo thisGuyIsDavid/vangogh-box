@@ -35,9 +35,10 @@ class CountBar(Horizontal):
         content-align: center middle;
     }
     CountBar .count-digits {
-        width: auto;
+        width: 1fr;
         height: 3;
         text-align: center;
+        text-style: bold;
         color: #52525b;
     }
     CountBar .count-label {

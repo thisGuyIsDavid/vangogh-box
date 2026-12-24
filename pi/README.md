@@ -83,7 +83,7 @@ Mode priority (highest to lowest):
   - `expire_stale(state, now=None) -> dict[str, bool]` — Resets expired transient flags to `False`.
 
 ### `widgets/`
-- `CountBar(Horizontal)` (`counts.py`) — Large-numeral horizontal bar mounted directly below `#banner`, showing one tile per key in `NOTIFICATION_KEYS` (`TEXT`, `MISSED`, `VOICEMAIL`, `MAIL`, `OUTLOOK`, `TEAMS`). Each tile pairs a Textual `Digits` counter on top with a horizontally centered source `Label` underneath; tiles dim when `0` and light up with their matching category color when `> 0`.
+- `CountBar(Horizontal)` (`counts.py`) — Large-numeral horizontal bar mounted directly below `#banner`, showing one tile per key in `NOTIFICATION_KEYS` (`TEXT`, `MISSED`, `VOICEMAIL`, `MAIL`, `OUTLOOK`, `TEAMS`). Each tile pairs a centered, **bold** Textual `Digits` counter on top with a horizontally centered source `Label` underneath; tiles dim when `0` and light up with their matching category color when `> 0`.
 - `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
   - `NO` (non-health): dim gray
   - `RINGING`: bold red
@@ -99,7 +99,8 @@ Mode priority (highest to lowest):
 ### `app.py`
 - `VanGoghConsole(App)`:
   - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
-  - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode`.
+  - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode` and displays non-notification flags (`RINGING`, `COFFEE`, `COCHLEAR`, `XIAO`, `BLE`) so the banner stays compact alongside `CountBar`.
+  - `#flags` pane width is `38` so `YES (N)` counts never clip.
   - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread notification flags and counts).
   - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.
   - Routes off-thread logs and XIAO flag updates safely through `call_from_thread(...)`.
