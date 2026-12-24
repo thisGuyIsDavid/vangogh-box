@@ -21,7 +21,7 @@ class PixelConfig:
     channel: int = 0
     frame_interval: float = 0.05
     dry_run: bool = False
-/home/pi/vangogh-box/venv/bin/python
+
 class _HardwareStrip:
     """Thin adapter around rpi_ws281x.PixelStrip so hardware calls stay isolated."""
 

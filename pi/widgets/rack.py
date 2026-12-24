@@ -1,41 +1,28 @@
 from textual.widgets import DataTable
 
-from state import BoxState, yn
-
-FLAG_KEYS: tuple[str, ...] = (
-    "serial_alive",
-    "ble_connected",
-    "ringing",
-    "roger_cmd",
-    "hall_field",
-    "auto_lock_armed",
-)
+from state import BoxState, FLAG_SPECS
 
 
 class FlagRack(DataTable):
-    """DataTable wrapper that owns its ColumnKeys to avoid lookup mismatches."""
+    """Tabular readout of tracked BoxState flags driven by FLAG_SPECS."""
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        self._col_keys: dict[str, object] = {}
+        super().__init__(zebra_stripes=True, **kwargs)
+        self._row_keys: dict[str, object] = {}
 
-    def init_rows(self, state: BoxState) -> None:
-        flag_col, state_col, updated_col = self.add_columns("FLAG", "STATE", "UPDATED")
-        self._col_keys = {
-            "FLAG": flag_col,
-            "STATE": state_col,
-            "UPDATED": updated_col,
-        }
-        ts = state.last_seen_str
-        for key in FLAG_KEYS:
-            value = bool(getattr(state, key))
-            self.add_row(key.upper(), yn(value), ts, key=key)
+    def on_mount(self) -> None:
+        self.cursor_type = "none"
+        self.add_columns("FLAG", "STATE", "TTL")
+        for spec in FLAG_SPECS:
+            ttl_label = f"{int(spec.ttl_seconds)}s" if spec.ttl_seconds else "latch"
+            row_key = self.add_row(spec.label, "NO", ttl_label, key=spec.key)
+            self._row_keys[spec.key] = row_key
 
-    def sync(self, state: BoxState) -> None:
-        if not self._col_keys:
-            return
-        ts = state.last_seen_str
-        for key in FLAG_KEYS:
-            value = bool(getattr(state, key))
-            self.update_cell(key, self._col_keys["STATE"], yn(value))
-            self.update_cell(key, self._col_keys["UPDATED"], ts)
+    def sync_state(self, state: BoxState) -> None:
+        for spec in FLAG_SPECS:
+            row_key = self._row_keys.get(spec.key)
+            if row_key is None:
+                continue
+            active = bool(state.flags.get(spec.key, False))
+            label = "YES" if active else "NO"
+            self.update_cell(row_key, "STATE", label)

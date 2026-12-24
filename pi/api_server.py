@@ -180,7 +180,11 @@ class StateApiServer:
                 # Header-only source tracking: drop "source" from JSON if present.
                 flag_patch: dict[str, Any] = {k: v for k, v in payload.items() if k != "source"}
 
+                # Central registry in BoxState.apply_flags() handles allowlisting (including cochlear).
                 changed = self.state.apply_flags(flag_patch)
+                if hasattr(self.state, "last_api_source"):
+                    self.state.last_api_source = source
+
                 summary = (
                     ", ".join(f"{k}={'YES' if v else 'NO'}" for k, v in changed.items())
                     or "no-op"

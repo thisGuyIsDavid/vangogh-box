@@ -1,187 +1,298 @@
 import asyncio
 import os
+from pathlib import Path
+import signal
+from typing import Any
 
 from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Header, Static
 
 from api_server import StateApiServer
-from gpio_hall import HallConfig, HallSensorBridge
-from pixels import PixelConfig, PixelController
-from serial_xiao import DEFAULT_XIAO_PORT, XiaoSerialReader
-from state import BoxState, yn
+from state import BoxState, FLAG_SPECS
 from watchdog import StateWatchdog
-from widgets import AlertFeed, FlagRack
+from widgets.feed import AlertFeed
+from widgets.flags import FlagRack
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+class PixelController:
+    """NeoPixel strip controller with safe dry-run fallback."""
+
+    def __init__(self, count: int = 8, pin: int = 18) -> None:
+        self.count = count
+        self.pin = pin
+        self._strip: Any = None
+        self.backend = "dry-run"
+
+    def start(self) -> str:
+        try:
+            from rpi_ws281x import PixelStrip  # type: ignore
+
+            strip = PixelStrip(self.count, self.pin, 800_000, 10, False, 64, 0)
+            strip.begin()
+            self._strip = strip
+            self.backend = f"rpi_ws281x(gpio={self.pin})"
+        except Exception as exc:
+            self._strip = None
+            self.backend = f"dry-run({type(exc).__name__})"
+        return self.backend
+
+    def apply_state(self, state: BoxState) -> str:
+        flags = state.flags
+        ringing = bool(flags.get("ringing", False))
+        door_open = bool(flags.get("door_open", False))
+        cochlear = bool(flags.get("cochlear", False))
+
+        # Priority: ringing > door_open > subtle cochlear indicator > idle.
+        if ringing:
+            mode = "ALERT:RINGING"
+            colors = [(255, 160, 0)] * self.count
+        elif door_open:
+            mode = "ALERT:DOOR"
+            colors = [(255, 40, 0)] * self.count
+        elif cochlear:
+            mode = "COCHLEAR:ON"
+            colors = [(0, 24, 32)] + [(0, 0, 0)] * max(0, self.count - 1)
+        else:
+            mode = "IDLE"
+            colors = [(0, 0, 0)] * self.count
+
+        if self._strip is not None:
+            try:
+                from rpi_ws281x import Color  # type: ignore
+
+                for idx in range(self.count):
+                    r, g, b = colors[idx]
+                    self._strip.setPixelColor(idx, Color(r, g, b))
+                self._strip.show()
+            except Exception:
+                pass
+
+        return mode
+
+    def stop(self) -> None:
+        if self._strip is None:
+            return
+        try:
+            from rpi_ws281x import Color  # type: ignore
+
+            for idx in range(self.count):
+                self._strip.setPixelColor(idx, Color(0, 0, 0))
+            self._strip.show()
+        except Exception:
+            pass
+        self._strip = None
+
+
+class HallSensorBridge:
+    """Optional GPIO 27 Hall-effect sensor wrapper with safe fallback."""
+
+    def __init__(self, pin: int = 27) -> None:
+        self.pin = pin
+        self.status = "disabled"
+        self._sensor: Any = None
+
+    def start(self, on_change: Any) -> str:
+        if os.environ.get("VANGOGH_DISABLE_HALL", "").lower() in ("1", "true", "yes"):
+            self.status = "disabled(env)"
+            return self.status
+        try:
+            from gpiozero import DigitalInputDevice  # type: ignore
+
+            dev = DigitalInputDevice(self.pin, pull_up=True)
+            dev.when_activated = lambda: on_change(True)
+            dev.when_deactivated = lambda: on_change(False)
+            self._sensor = dev
+            self.status = f"gpiozero(gpio={self.pin})"
+        except Exception as exc:
+            self._sensor = None
+            self.status = f"dry-run({type(exc).__name__})"
+        return self.status
+
+    def stop(self) -> None:
+        if self._sensor is not None:
+            try:
+                self._sensor.close()
+            except Exception:
+                pass
+            self._sensor = None
 
 
 class VanGoghConsole(App):
+    """Headless-friendly Textual TUI for Van Gogh Box."""
+
     CSS = """
-    Screen { background: #000000; color: #33ff33; }
-    Header, Footer { background: #001a00; color: #33ff33; }
-    #banner { padding: 0 1; border: solid #33ff33; height: 3; content-align: left middle; }
-    #banner.ringing { background: #331100; color: #ffcc00; border: solid #ffcc00; }
-    #rack { height: 1fr; border: solid #33ff33; }
-    #feed { height: 11; border: solid #33ff33; }
+    Screen {
+        layout: vertical;
+    }
+    #banner {
+        height: 3;
+        padding: 0 2;
+        content-align: left middle;
+        background: $panel;
+        border: tall $accent;
+    }
+    #main {
+        height: 1fr;
+    }
+    #flags {
+        width: 34;
+        border: tall $primary;
+    }
+    #feed {
+        width: 1fr;
+        border: tall $secondary;
+    }
     """
 
     BINDINGS = [
-        ("a", "ack_ring", "Ack Ring"),
-        ("l", "toggle_lock", "Toggle Lock"),
-        ("r", "toggle_roger", "Toggle Roger"),
         ("q", "quit", "Quit"),
+        ("c", "clear_alerts", "Clear Alerts"),
+        ("r", "reset_transient", "Reset Alerts"),
     ]
 
-    def __init__(
-        self,
-        serial_port: str = DEFAULT_XIAO_PORT,
-        api_host: str = "0.0.0.0",
-        api_port: int = 8787,
-        api_key: str | None = None,
-        pixel_config: PixelConfig | None = None,
-        hall_config: HallConfig | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.serial_port = serial_port
-        self.api_host = api_host
-        self.api_port = api_port
-        self.api_key = api_key
-
         self.state = BoxState()
-        self.watchdog = StateWatchdog(
-            state=self.state,
-            stale_after=3.5,
-            clear_ble_on_stale=True,
-            flag_ttls={"ringing": 30.0},
-            on_flags_changed=self._on_flags_changed,
-            on_log=self._append_log,
-        )
-        self.serial_reader = XiaoSerialReader(
-            state=self.state,
-            port=self.serial_port,
-            on_flags_changed=self._on_flags_changed,
-            on_log=self._append_log,
-        )
-        self.api_server = StateApiServer(
-            state=self.state,
-            on_flags_changed=self._on_flags_changed,
-            on_log=self._append_log,
-            api_key=self.api_key,
-        )
+        self.watchdog = StateWatchdog()
         self.pixels = PixelController(
-            state=self.state,
-            config=pixel_config or PixelConfig(),
-            on_log=self._append_log,
+            count=int(os.environ.get("VANGOGH_PIXEL_COUNT", "8")),
+            pin=int(os.environ.get("VANGOGH_PIXEL_PIN", "18")),
         )
         self.hall = HallSensorBridge(
-            app=self,
-            state=self.state,
-            config=hall_config or HallConfig(),
-            on_flags_changed=self._on_flags_changed,
-            on_log=self._append_log,
+            pin=int(os.environ.get("VANGOGH_HALL_PIN", "27")),
         )
+        self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0")
+        self.api_port = int(os.environ.get("VANGOGH_API_PORT", "8787"))
+        self.api_key = os.environ.get("VANGOGH_API_KEY") or None
+        self.api = StateApiServer(
+            state=self.state,
+            on_flags_changed=self._on_api_flags_changed,
+            on_log=self._append_api_log,
+            api_key=self.api_key,
+        )
+        self._shutting_down = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Static("STANDBY | WAITING FOR XIAO", id="banner")
-        yield FlagRack(id="rack")
-        yield AlertFeed(id="feed")
+        yield Static("VAN GOGH BOX  |  BOOTING", id="banner")
+        with Horizontal(id="main"):
+            with Vertical(id="flags"):
+                yield FlagRack(id="flag-rack")
+            with Vertical(id="feed"):
+                yield AlertFeed(id="alert-feed")
         yield Footer()
 
     async def on_mount(self) -> None:
-        self.query_one("#rack", FlagRack).init_rows(self.state)
-        self._sync_ui()
+        pixel_status = self.pixels.start()
+        hall_status = self.hall.start(self._on_hall_change)
 
-        self.hall.start()
-        self.pixels.start()
-        self.serial_reader.start()
-        self.watchdog.start()
-        await self.api_server.start(host=self.api_host, port=self.api_port)
-        self._append_log(f"[APP] HTTP API listening on {self.api_host}:{self.api_port}")
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, lambda: asyncio.create_task(self._shutdown()))
+            except NotImplementedError:
+                pass
 
-    async def on_unmount(self) -> None:
-        self.hall.stop()
-        await asyncio.gather(
-            self.pixels.stop(),
-            self.serial_reader.stop(),
-            self.watchdog.stop(),
-            self.api_server.stop(),
-            return_exceptions=True,
+        await self.api.start(host=self.api_host, port=self.api_port)
+
+        feed = self.query_one("#alert-feed", AlertFeed)
+        flags_tracked = ", ".join(spec.key for spec in FLAG_SPECS)
+        auth_mode = "key-required" if self.api_key else "OPEN"
+        feed.append_event("boot", f"Pixels: {pixel_status} | Hall: {hall_status}")
+        feed.append_event(
+            "api",
+            f"Listening on {self.api_host}:{self.api_port} ({auth_mode}) | flags=[{flags_tracked}]",
         )
 
-    def _on_flags_changed(self, changed: dict[str, bool]) -> None:
-        self.watchdog.sync_flags(changed)
-        self.pixels.notify_flags_changed(changed)
-        self._sync_ui()
+        self.set_interval(2.0, self._on_watchdog_tick)
+        self._sync_ui_and_pixels()
 
-    def _append_log(self, message: str) -> None:
-        self.query_one("#feed", AlertFeed).append_line(message)
+    async def on_unmount(self) -> None:
+        await self._shutdown()
 
-    def _sync_ui(self) -> None:
-        self.query_one("#rack", FlagRack).sync(self.state)
+    async def _shutdown(self) -> None:
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        await self.api.stop()
+        self.hall.stop()
+        self.pixels.stop()
 
-        banner = self.query_one("#banner", Static)
-        if self.state.ringing:
-            banner.add_class("ringing")
-            banner.update("INCOMING CALL | PRESS [A] TO ACK")
+    def _append_api_log(self, message: str) -> None:
+        feed = self.query_one("#alert-feed", AlertFeed)
+        if message.startswith("[API:") and "]" in message:
+            close_idx = message.index("]")
+            source = message[5:close_idx]
+            rest = message[close_idx + 1 :].lstrip()
+            feed.append_event(f"api:{source}", rest)
         else:
-            banner.remove_class("ringing")
-            usb = "USB:YES" if self.state.serial_alive else "USB:NO"
-            ble = "BLE:YES" if self.state.ble_connected else "BLE:NO"
-            roger = "ROGER:YES" if self.state.roger_cmd else "ROGER:NO"
-            hall = "HALL:YES" if self.state.hall_field else "HALL:NO"
-            banner.update(f"VAN GOGH BOX | {usb} | {ble} | {roger} | {hall}")
+            feed.append_event("api", message)
 
-    def action_ack_ring(self) -> None:
-        changed = self.state.apply_flags({"ringing": False})
-        self._append_log("[UI] Call alert acknowledged")
-        self._on_flags_changed(changed or {"ringing": False})
+    def _on_hall_change(self, activated: bool) -> None:
+        changed = self.state.apply_flags({"door_open": bool(activated)})
+        if changed:
+            if activated:
+                self.watchdog.touch(["door_open"])
+            self.call_from_thread(self._handle_local_change, "hall", changed)
 
-    def action_toggle_lock(self) -> None:
-        next_val = not self.state.auto_lock_armed
-        changed = self.state.apply_flags({"auto_lock_armed": next_val})
-        self._append_log(f"[UI] auto_lock_armed -> {yn(next_val)}")
-        self._on_flags_changed(changed)
+    def _on_api_flags_changed(self, changed: dict[str, bool]) -> None:
+        active_keys = [k for k, v in changed.items() if v]
+        if active_keys:
+            self.watchdog.touch(active_keys)
+        self._sync_ui_and_pixels()
 
-    def action_toggle_roger(self) -> None:
-        next_val = not self.state.roger_cmd
-        changed = self.state.apply_flags({"roger_cmd": next_val})
-        self._append_log(f"[UI] roger_cmd -> {yn(next_val)}")
-        self._on_flags_changed(changed)
+    def _handle_local_change(self, source: str, changed: dict[str, bool]) -> None:
+        summary = ", ".join(f"{k}={'YES' if v else 'NO'}" for k, v in changed.items())
+        self.query_one("#alert-feed", AlertFeed).append_event(source, f"State -> {summary}")
+        self._sync_ui_and_pixels()
+
+    def _on_watchdog_tick(self) -> None:
+        expired = self.watchdog.expire_stale(self.state)
+        if expired:
+            summary = ", ".join(f"{k}=NO(ttl)" for k in expired)
+            self.query_one("#alert-feed", AlertFeed).append_event("watchdog", f"Expired {summary}")
+            self._sync_ui_and_pixels()
+
+    def _sync_ui_and_pixels(self) -> None:
+        self.query_one("#flag-rack", FlagRack).sync_state(self.state)
+        mode = self.pixels.apply_state(self.state)
+
+        src = self.state.last_api_source or "none"
+        banner_bits = [f"VAN GOGH BOX  |  {mode}", f"LAST:{src}"]
+        for spec in FLAG_SPECS:
+            val = "YES" if self.state.flags.get(spec.key, False) else "NO"
+            banner_bits.append(f"{spec.label}={val}")
+        self.query_one("#banner", Static).update("  |  ".join(banner_bits))
+
+    def action_clear_alerts(self) -> None:
+        self.query_one("#alert-feed", AlertFeed).clear()
+
+    def action_reset_transient(self) -> None:
+        patch = {
+            spec.key: False
+            for spec in FLAG_SPECS
+            if spec.ttl_seconds is not None
+        }
+        changed = self.state.apply_flags(patch)
+        if changed:
+            summary = ", ".join(f"{k}=NO" for k in changed)
+            self.query_one("#alert-feed", AlertFeed).append_event("ui", f"Cleared {summary}")
+            self._sync_ui_and_pixels()
 
 
 def main() -> None:
-    serial_port = os.environ.get("VANGOGH_XIAO_PORT", DEFAULT_XIAO_PORT)
-    api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0")
-    api_port = int(os.environ.get("VANGOGH_API_PORT", "8787"))
-    api_key = os.environ.get("VANGOGH_API_KEY") or None
+    env_file = Path("/etc/vangogh-box/env")
+    if env_file.is_file() and os.geteuid() == 0:
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
 
-    pixel_config = PixelConfig(
-        pin=int(os.environ.get("VANGOGH_PIXEL_PIN", "18")),
-        count=int(os.environ.get("VANGOGH_PIXEL_COUNT", "8")),
-        brightness=int(os.environ.get("VANGOGH_PIXEL_BRIGHTNESS", "64")),
-        dry_run=_env_bool("VANGOGH_PIXELS_DRY_RUN", False),
-    )
-    hall_config = HallConfig(
-        pin=int(os.environ.get("VANGOGH_HALL_PIN", "27")),
-        pull_up=_env_bool("VANGOGH_HALL_PULL_UP", True),
-        bounce_time=float(os.environ.get("VANGOGH_HALL_BOUNCE", "0.05")),
-        dry_run=_env_bool("VANGOGH_HALL_DRY_RUN", False),
-    )
-
-    VanGoghConsole(
-        serial_port=serial_port,
-        api_host=api_host,
-        api_port=api_port,
-        api_key=api_key,
-        pixel_config=pixel_config,
-        hall_config=hall_config,
-    ).run()
+    app = VanGoghConsole()
+    app.run()
 
 
 if __name__ == "__main__":
