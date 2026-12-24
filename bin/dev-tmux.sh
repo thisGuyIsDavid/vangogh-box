@@ -82,7 +82,7 @@ EOF
     exit 1
   fi
 
-  sudo tmux attach-t "$SESSION"
+  sudo tmux attach -t "$SESSION"
 }
 
 cmd="${1:-start}"
