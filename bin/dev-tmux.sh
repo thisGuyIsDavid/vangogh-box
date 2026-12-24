@@ -13,13 +13,27 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [start|restart|attach|stop|status|logs]
 
-  start    Cleanly stop existing instances, start detached root tmux session, attach
+  start    Cleanly stop existing instances, start full-screen root tmux session, attach
   restart  Same as start
-  attach   Attach to the running tmux session
+  attach   Attach full-screen to the running tmux session (detaches smaller clients)
   stop     Stop systemd unit, stray app.py processes, and tmux session
   status   Show systemd state, tmux session, and port ${API_PORT} listener
   logs     Tail ${LOG_FILE}
 EOF
+}
+
+get_term_size() {
+  COLS="$(tput cols 2>/dev/null || echo 120)"
+  LINES="$(tput lines 2>/dev/null || echo 40)"
+  # Guard against non-interactive / tiny fallbacks
+  [[ "$COLS" =~ ^[0-9]+$ ]] && (( COLS >= 40 )) || COLS=120
+  [[ "$LINES" =~ ^[0-9]+$ ]] && (( LINES >= 15 )) || LINES=40
+}
+
+configure_fullscreen() {
+  sudo tmux set-option -t "$SESSION" window-size latest >/dev/null 2>&1 || true
+  sudo tmux set-window-option -t "$SESSION" aggressive-resize on >/dev/null 2>&1 || true
+  sudo tmux set-option -t "$SESSION" status off >/dev/null 2>&1 || true
 }
 
 stop_existing() {
@@ -48,8 +62,15 @@ stop_existing() {
   done
 }
 
+attach_session() {
+  configure_fullscreen
+  # -d detaches other (potentially smaller) clients so this terminal owns the full viewport.
+  sudo tmux attach -d -t "$SESSION"
+}
+
 start_session() {
   stop_existing
+  get_term_size
 
   sudo mkdir -p /etc/vangogh-box
   sudo touch "$LOG_FILE"
@@ -69,11 +90,12 @@ export VANGOGH_PIXEL_COUNT="\${VANGOGH_PIXEL_COUNT:-8}"
 export VANGOGH_PIXEL_PIN="\${VANGOGH_PIXEL_PIN:-18}"
 export VANGOGH_HALL_PIN="\${VANGOGH_HALL_PIN:-27}"
 cd "${PI_DIR}"
-exec "${VENV_PY}" "${PI_DIR}/app.py" 2>&1 | tee -a "${LOG_FILE}"
+exec "${VENV_PY}" "${PI_DIR}/app.py" 2>>"${LOG_FILE}"
 EOF
 )
 
-  sudo tmux new-session -d -s "$SESSION" "bash -lc $(printf '%q' "$inner_cmd")"
+  sudo tmux new-session -d -x "$COLS" -y "$LINES" -s "$SESSION" "bash -lc $(printf '%q' "$inner_cmd")"
+  configure_fullscreen
   sleep 1
 
   if ! sudo tmux has-session -t "$SESSION" 2>/dev/null; then
@@ -82,7 +104,7 @@ EOF
     exit 1
   fi
 
-  sudo tmux attach -t "$SESSION"
+  attach_session
 }
 
 cmd="${1:-start}"
@@ -91,7 +113,7 @@ case "$cmd" in
     start_session
     ;;
   attach)
-    sudo tmux attach -t "$SESSION"
+    attach_session
     ;;
   stop)
     stop_existing
