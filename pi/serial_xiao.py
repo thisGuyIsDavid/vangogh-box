@@ -15,6 +15,7 @@ DEFAULT_XIAO_PORT = (
     "/dev/serial/by-id/usb-Seeed_Seeed_XIAO_nRF52840_Sense_C741E43E1BE6F237-if00"
 )
 DEFAULT_BAUD = 115200
+HEARTBEAT_INTERVAL_SEC = 30.0
 
 OnFlagsChanged = Callable[[dict[str, bool]], None]
 OnSerialLog = Callable[[str], None]
@@ -37,6 +38,14 @@ def _classify_notification(
         return "missed_call"
     if category_id == 3 or "voicemail" in cat_lower or "voicemail" in app_lower:
         return "voicemail"
+    if app_lower == "com.microsoft.skype.teams" or "teams" in app_lower:
+        return "teams_msg"
+    if app_lower == "com.microsoft.office.outlook" or "outlook" in app_lower:
+        return "outlook_mail"
+    if app_lower == "com.apple.mobilemail" or (
+        (category_id == 6 or "email" in cat_lower) and "outlook" not in app_lower
+    ):
+        return "apple_mail"
     if (
         app_lower in _SMS_APP_IDS
         or "message" in cat_lower
@@ -176,6 +185,16 @@ class XiaoSerialReader:
             patch["ble_connected"] = status == "CONNECTED"
             if status and status != "CONNECTED":
                 self._log(f"[XIAO] Status -> {status}")
+        elif msg_type == "heartbeat":
+            ble = payload.get("ble_connected", msg.get("ble_connected"))
+            if isinstance(ble, bool):
+                patch["ble_connected"] = ble
+            ringing = payload.get("ringing", msg.get("ringing"))
+            if isinstance(ringing, bool):
+                patch["ringing"] = ringing
+            counts = payload.get("counts", msg.get("counts"))
+            if isinstance(counts, dict):
+                changed.update(self.state.sync_notifications(counts))
         elif msg_type == "notification":
             category_id = payload.get("category_id", msg.get("category_id"))
             category = str(payload.get("category", msg.get("category", "")))

@@ -25,6 +25,9 @@ FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("unread_text", "TEXT", default=False, ttl_seconds=None),
     FlagSpec("missed_call", "MISSED", default=False, ttl_seconds=None),
     FlagSpec("voicemail", "VOICEMAIL", default=False, ttl_seconds=None),
+    FlagSpec("apple_mail", "MAIL", default=False, ttl_seconds=None),
+    FlagSpec("outlook_mail", "OUTLOOK", default=False, ttl_seconds=None),
+    FlagSpec("teams_msg", "TEAMS", default=False, ttl_seconds=None),
     FlagSpec("serial_alive", "XIAO", default=False, ttl_seconds=None),
     FlagSpec("ble_connected", "BLE", default=False, ttl_seconds=None),
 )
@@ -36,7 +39,14 @@ FLAG_TTLS: dict[str, float] = {
     for spec in FLAG_SPECS
     if spec.ttl_seconds is not None
 }
-NOTIFICATION_KEYS: tuple[str, ...] = ("unread_text", "missed_call", "voicemail")
+NOTIFICATION_KEYS: tuple[str, ...] = (
+    "unread_text",
+    "missed_call",
+    "voicemail",
+    "apple_mail",
+    "outlook_mail",
+    "teams_msg",
+)
 
 
 @dataclass
@@ -88,6 +98,31 @@ class BoxState:
         new_active = current > 0
         self.flags[key] = new_active
         return {key: new_active}
+
+    def sync_notifications(self, counts: dict[str, object]) -> dict[str, bool]:
+        """Reconcile notification counts and flags against an authoritative phone snapshot."""
+        changed: dict[str, bool] = {}
+        for key in NOTIFICATION_KEYS:
+            if key not in counts:
+                continue
+            raw_count = counts[key]
+            if isinstance(raw_count, bool):
+                new_count = 1 if raw_count else 0
+            elif isinstance(raw_count, int):
+                new_count = max(0, raw_count)
+            else:
+                continue
+
+            old_count = self.notification_counts.get(key, 0)
+            old_active = bool(self.flags.get(key, False))
+            new_active = new_count > 0
+
+            self.notification_counts[key] = new_count
+            self.flags[key] = new_active
+
+            if new_count != old_count or new_active != old_active:
+                changed[key] = new_active
+        return changed
 
     def clear_notifications(
         self,

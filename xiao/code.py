@@ -1,0 +1,283 @@
+import time
+import adafruit_ble
+from adafruit_ble.advertising.standard import SolicitServicesAdvertisement
+import adafruit_ble_apple_notification_center as ancs
+import board
+import digitalio
+import json
+
+HEARTBEAT_INTERVAL = 30.0
+POLL_TIMEOUT = 0.5
+
+WATCHED_APPS = [
+    "com.microsoft.Office.Outlook",
+    "com.microsoft.skype.teams",
+    "com.apple.mobilemail",
+    "com.apple.MobileSMS",
+    "com.usbank.icmobilebanking",
+    # TODO: Google Talk
+]
+
+_SMS_APP_IDS = ("com.apple.mobilesms", "mobilesms", "messages")
+
+
+class OnboardLight:
+
+    def __init__(self):
+        self.program_running_led = digitalio.DigitalInOut(board.D0)
+        self.program_running_led.direction = digitalio.Direction.OUTPUT
+
+        self.connected_led = digitalio.DigitalInOut(board.D1)
+        self.connected_led.direction = digitalio.Direction.OUTPUT
+
+        self.led_red = digitalio.DigitalInOut(board.LED_RED)
+        self.led_red.direction = digitalio.Direction.OUTPUT
+        self.led_red.value = True
+
+        self.led_green = digitalio.DigitalInOut(board.LED_GREEN)
+        self.led_green.direction = digitalio.Direction.OUTPUT
+        self.led_green.value = True
+
+        self.led_blue = digitalio.DigitalInOut(board.LED_BLUE)
+        self.led_blue.direction = digitalio.Direction.OUTPUT
+        self.led_blue.value = True
+
+    def show_color(self, red=True, green=True, blue=True):
+        self.led_red.value = red
+        self.led_green.value = green
+        self.led_blue.value = blue
+
+    def is_connected(self):
+        self.show_color(green=False)
+        self.connected_led.value = False
+
+    def is_disconnected(self):
+        self.show_color(red=False)
+        self.connected_led.value = True
+
+    def is_running(self):
+        self.program_running_led.value = True
+
+    def is_error(self):
+        self.show_color(blue=False)
+        self.program_running_led.value = False
+
+    def set_connection_status(self, is_connected=False):
+        if is_connected:
+            self.is_connected()
+        else:
+            self.is_disconnected()
+
+
+onboard_light = OnboardLight()
+
+
+def _category_name(category_id):
+    if category_id is not None and 0 <= category_id < len(ancs.NOTIFICATION_CATEGORIES):
+        return ancs.NOTIFICATION_CATEGORIES[category_id]
+    return "Reserved"
+
+
+def _classify(category_id, category, app_id):
+    cat_lower = (category or "").strip().lower()
+    app_lower = (app_id or "").strip().lower()
+
+    if category_id == 1 or "incoming call" in cat_lower:
+        return "ringing"
+    if category_id in (2, 12) or "missed call" in cat_lower:
+        return "missed_call"
+    if category_id == 3 or "voicemail" in cat_lower or "voicemail" in app_lower:
+        return "voicemail"
+    if app_lower == "com.microsoft.skype.teams" or "teams" in app_lower:
+        return "teams_msg"
+    if app_lower == "com.microsoft.office.outlook" or "outlook" in app_lower:
+        return "outlook_mail"
+    if app_lower == "com.apple.mobilemail" or (
+        (category_id == 6 or "email" in cat_lower) and "outlook" not in app_lower
+    ):
+        return "apple_mail"
+    if (
+        app_lower in _SMS_APP_IDS
+        or "message" in cat_lower
+        or "sms" in cat_lower
+        or "text" in cat_lower
+        or (category_id == 4 and (not app_lower or "mobilesms" in app_lower))
+    ):
+        return "unread_text"
+    return None
+
+
+def _empty_counts():
+    return {
+        "unread_text": 0,
+        "missed_call": 0,
+        "voicemail": 0,
+        "apple_mail": 0,
+        "outlook_mail": 0,
+        "teams_msg": 0,
+    }
+
+
+class NotificationService:
+
+    def __init__(self):
+        self.radio = adafruit_ble.BLERadio()
+        self._last_heartbeat = 0.0
+        # Cache active notifications by alert_id so polls avoid repeated BLE reads.
+        self._seen_alerts = {}
+
+    def _emit(self, payload):
+        msg = payload.get("message")
+        if isinstance(msg, dict):
+            for k in ("title", "subtitle"):
+                if isinstance(msg.get(k), str):
+                    msg[k] = msg[k].replace("\r", " ").replace("\n", " ")
+        print(json.dumps(payload))
+
+    def _cache_notification(self, notification):
+        alert_id = notification.id
+        cat_id = notification.category_id
+        cat_name = _category_name(cat_id)
+        try:
+            app_id = notification.app_id or ""
+        except Exception:
+            app_id = ""
+        try:
+            title = notification.title or ""
+        except Exception:
+            title = ""
+        try:
+            subtitle = notification.subtitle or ""
+        except Exception:
+            subtitle = ""
+
+        kind = _classify(cat_id, cat_name, app_id)
+        entry = {
+            "category_id": cat_id,
+            "category": cat_name,
+            "app_id": app_id,
+            "alert_id": alert_id,
+            "is_preexisting": notification.preexisting,
+            "title": title,
+            "subtitle": subtitle,
+            "kind": kind,
+        }
+        self._seen_alerts[alert_id] = entry
+        return entry
+
+    def _sync_active_alerts(self, ans):
+        """Sync _seen_alerts with ans.active_notifications and return (removed_entries, ringing, counts)."""
+        removed = []
+        counts = _empty_counts()
+        ringing = False
+
+        if ans is None:
+            return removed, ringing, counts
+
+        active_map = ans.active_notifications
+        current_ids = set(active_map.keys())
+
+        # Detect notifications cleared/read on the phone.
+        for alert_id in list(self._seen_alerts.keys()):
+            if alert_id not in current_ids:
+                removed.append(self._seen_alerts.pop(alert_id))
+
+        # Cache any active alert not yet seen, then compute counts purely from cache.
+        for alert_id, notification in active_map.items():
+            entry = self._seen_alerts.get(alert_id)
+            if entry is None:
+                entry = self._cache_notification(notification)
+            kind = entry.get("kind")
+            if kind == "ringing":
+                ringing = True
+            elif kind in counts:
+                counts[kind] += 1
+
+        return removed, ringing, counts
+
+    def emit_notification_entry(self, entry, event_id="added"):
+        self._emit({
+            "type": "notification",
+            "event_id": event_id,
+            "message": {
+                "category_id": entry["category_id"],
+                "category": entry["category"],
+                "app_id": entry["app_id"],
+                "alert_id": entry["alert_id"],
+                "is_preexisting": entry["is_preexisting"],
+                "title": entry["title"],
+                "subtitle": entry["subtitle"],
+            },
+        })
+
+    def heartbeat(self, ringing=False, counts=None, force=False):
+        now = time.monotonic()
+        if not force and (now - self._last_heartbeat) < HEARTBEAT_INTERVAL:
+            return
+        self._last_heartbeat = now
+
+        connected = self.radio.connected
+        onboard_light.set_connection_status(connected)
+        self._emit({
+            "type": "heartbeat",
+            "ble_connected": connected,
+            "ringing": ringing if connected else False,
+            "counts": counts if (connected and counts is not None) else _empty_counts(),
+        })
+
+    def get_connection(self):
+        if self.radio.connected:
+            return
+        self._seen_alerts.clear()
+        advertisement = SolicitServicesAdvertisement()
+        advertisement.solicited_services.append(ancs.AppleNotificationCenterService)
+        self.radio.start_advertising(advertisement)
+        self.heartbeat(False, _empty_counts(), force=True)
+        while not self.radio.connected:
+            self.heartbeat(False, _empty_counts())
+            time.sleep(1)
+
+    def run_alerts(self):
+        self._seen_alerts.clear()
+        prev_snapshot = None
+        while self.radio.connected:
+            active_ans = None
+            for connection in self.radio.connections:
+                if not connection.paired:
+                    connection.pair()
+                ans = connection[ancs.AppleNotificationCenterService]
+                active_ans = ans
+
+                # Returns immediately when a new BLE notification arrives.
+                for notification in ans.wait_for_new_notifications(timeout=POLL_TIMEOUT):
+                    entry = self._cache_notification(notification)
+                    self.emit_notification_entry(entry, event_id="added")
+
+            removed, ringing, counts = self._sync_active_alerts(active_ans)
+            for entry in removed:
+                self.emit_notification_entry(entry, event_id="removed")
+
+            snapshot = (ringing, tuple(sorted(counts.items())))
+            changed = (prev_snapshot is not None and snapshot != prev_snapshot) or bool(removed)
+            self.heartbeat(ringing, counts, force=(prev_snapshot is None or changed))
+            prev_snapshot = snapshot
+            time.sleep(0.1)
+
+    def run(self):
+        failures = 0
+        onboard_light.is_running()
+        while True:
+            try:
+                self.get_connection()
+                self.run_alerts()
+            except Exception:
+                failures += 1
+                time.sleep(1)
+                continue
+
+
+try:
+    NotificationService().run()
+finally:
+    onboard_light.is_error()
+    print(json.dumps({"type": "status", "message": {"status": "DEAD"}}))

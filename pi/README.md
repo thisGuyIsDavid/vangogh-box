@@ -8,15 +8,17 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
 - `yn(value: bool) -> str`: Formats booleans as `"YES"` / `"NO"`.
 - `FlagSpec(key, label, default=False, ttl_seconds=None)`: Immutable metadata record for each tracked flag.
 - `FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`: Central registry used by `BoxState`, `StateWatchdog`, `FlagRack`, and `VanGoghConsole`.
-- `NOTIFICATION_KEYS`: `("unread_text", "missed_call", "voicemail")`.
+- `NOTIFICATION_KEYS`: `("unread_text", "missed_call", "voicemail", "apple_mail", "outlook_mail", "teams_msg")`.
 - `BoxState`:
   - `flags: dict[str, bool]` — Canonical state map.
-  - `notification_counts: dict[str, int]` — Arrival counts for `unread_text`, `missed_call`, and `voicemail`.
+  - `notification_counts: dict[str, int]` — Arrival/current counts for all keys in `NOTIFICATION_KEYS`.
   - `serial_alive: bool` — Property synced to `flags["serial_alive"]`.
   - `last_api_source: str | None` — Most recent sanitized `X-VanGogh-Source` header.
   - `last_heartbeat_mono: float | None`, `last_heartbeat_ts: str | None` — Last XIAO heartbeat timestamps.
   - `mark_heartbeat(mono_ts, wall_ts=None)` — Sets `serial_alive=True` and updates timestamps.
   - `record_notification(key) -> dict[str, bool]` — Increments `notification_counts[key]` and sets `flags[key] = True`.
+  - `decrement_notification(key) -> dict[str, bool]` — Decrements `notification_counts[key]` and clears `flags[key]` at `0`.
+  - `sync_notifications(counts) -> dict[str, bool]` — Reconciles `notification_counts` and flags (`count > 0`) against an authoritative snapshot from a XIAO heartbeat.
   - `clear_notifications(keys=None) -> dict[str, bool]` — Resets counts to `0` and flags to `False` for the given notification keys (defaults to all `NOTIFICATION_KEYS`).
   - `apply_flags(patch) -> dict[str, bool]` — Applies boolean updates for known `FLAG_KEYS` and returns changed keys.
   - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API (includes `notification_counts`).
@@ -51,11 +53,20 @@ Mode priority (highest to lowest):
 ### `serial_xiao.py`
 - `XiaoSerialReader(state, port=DEFAULT_XIAO_PORT, baudrate=115200, reconnect_delay=1.5, on_flags_changed=None, on_log=None)`:
   - Reads JSON lines from the Seeed XIAO nRF52840 Sense with automatic reconnect.
+  - Target XIAO heartbeat cadence: **30 seconds** (`HEARTBEAT_INTERVAL_SEC = 30.0`).
   - `type == "status"` sets `ble_connected = (status == "CONNECTED")`.
-  - `type == "notification"` classifies ANCS payloads via `_classify_notification(...)`:
+  - `type == "heartbeat"` refreshes heartbeat timestamps and reconciles current phone state (fields may sit at top level or inside `"message"`):
+    ```json
+    {"type":"heartbeat","ble_connected":true,"ringing":false,"counts":{"unread_text":2,"missed_call":1,"voicemail":0,"apple_mail":1,"outlook_mail":3,"teams_msg":2}}
+    ```
+    Calls `state.sync_notifications(counts)` when `"counts"` is a dict, and applies optional boolean `"ble_connected"` / `"ringing"` updates.
+  - `type == "notification"` classifies ANCS payloads via `_classify_notification(...)` (specific app IDs checked before generic category IDs):
     - **Incoming Call** (`category_id == 1` or `"incoming call"` in `category`) → `ringing = True` (transient, 30s TTL).
     - **Missed Call** (`category_id in (2, 12)` or `"missed call"` in `category`) → `missed_call = True` (latched, count incremented).
     - **Voicemail** (`category_id == 3` or `"voicemail"` in `category` or `app_id`) → `voicemail = True` (latched, count incremented).
+    - **Teams Message** (`com.microsoft.skype.teams` or `"teams"` in `app_id`) → `teams_msg = True` (latched, count incremented).
+    - **Outlook Email** (`com.microsoft.Office.Outlook` or `"outlook"` in `app_id`) → `outlook_mail = True` (latched, count incremented).
+    - **Apple Mail** (`com.apple.mobilemail`, or `category_id == 6` / `"email"` in `category` without an Outlook hint) → `apple_mail = True` (latched, count incremented).
     - **Unread Text** (`app_id` in `com.apple.MobileSMS` / `mobilesms` / `messages`, or `"message"`/`"sms"`/`"text"` in `category`, or `category_id == 4` with no non-SMS app hint) → `unread_text = True` (latched, count incremented).
   - If a notification payload reports removal (`event_id` in `(2, "removed")` or `action == "removed"`), it decrements that category's count and clears the flag when the count reaches `0`.
   - Updates `state.mark_heartbeat(...)` and `state.serial_alive`.

@@ -14,6 +14,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`) into `door_open` on the UI thread.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
 - `pi/widgets/` — Textual widgets: `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags) and `AlertFeed` (`feed.py`), exported from `__init__.py`.
+- `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
 
 See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, and NeoPixel mode priority.
@@ -28,10 +29,13 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | `unread_text` | `TEXT` | `False` | Latch (no TTL) | XIAO ANCS SMS/iMessage events, HTTP API |
 | `missed_call` | `MISSED` | `False` | Latch (no TTL) | XIAO ANCS missed call events, HTTP API |
 | `voicemail` | `VOICEMAIL` | `False` | Latch (no TTL) | XIAO ANCS voicemail events, HTTP API |
+| `apple_mail` | `MAIL` | `False` | Latch (no TTL) | XIAO ANCS Apple Mail events, HTTP API |
+| `outlook_mail` | `OUTLOOK` | `False` | Latch (no TTL) | XIAO ANCS Outlook email events, HTTP API |
+| `teams_msg` | `TEAMS` | `False` | Latch (no TTL) | XIAO ANCS Teams message events, HTTP API |
 | `serial_alive` | `XIAO` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 | `ble_connected` | `BLE` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 
-`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival counts for `unread_text`, `missed_call`, and `voicemail`, shown in `FlagRack` as `YES (N)` when active.
+`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival/current counts for `unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, and `teams_msg`, shown in `FlagRack` as `YES (N)` when active; 30-second XIAO `heartbeat` snapshots reconcile these counts against the phone's current alerts via `sync_notifications()`.
 
 ## HTTP State API (`pi/api_server.py`)
 
@@ -41,6 +45,22 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 - **Endpoints**:
   - `GET /state` → `{"ok": true, "state": <snapshot>}` (includes `flags`, unpacked flag booleans, `notification_counts`, `last_api_source`, and `last_heartbeat_ts`).
   - `POST /state` → applies known boolean flags via `BoxState.apply_flags()`, updates `last_api_source`, logs `[API:<source>]`, triggers `on_flags_changed(changed)`, and returns `{"ok": true, "source": ..., "changed": ..., "state": <snapshot>}`.
+
+## Apple Shortcuts Pattern
+
+Keep the Pi URL and `X-VanGogh-Key` in **one** master shortcut (`VanGogh API`) instead of duplicating API actions across every shortcut.
+
+- **Master shortcut (`VanGogh API`)**:
+  1. Accepts **Shortcut Input** as a Dictionary with:
+     - `source` (Text, optional, default `"shortcut"`) → sent as the `X-VanGogh-Source` header
+     - `body` (Dictionary, optional) → JSON flag payload (e.g., `{"cochlear": true}`)
+     - `method` (Text, optional, default `"POST"`) → `"POST"` or `"GET"`
+  2. Sets headers `X-VanGogh-Key`, `X-VanGogh-Source`, and `Content-Type: application/json`.
+  3. Sends `body` using **Request Body: File** so Apple Shortcuts serializes arbitrary nested Dictionaries cleanly as JSON.
+  4. Parses the response with **Get Dictionary from Input** and returns it via **Stop and Output**.
+- **Caller shortcuts** (2 actions each):
+  1. **Dictionary** with `source` (e.g., `"cochlear-btn"`) and nested `body` Dictionary (e.g., `cochlear: true`).
+  2. **Run Shortcut** → `VanGogh API`, passing that Dictionary as Input.
 
 ## Environment Configuration (`/etc/vangogh-box/env`)
 
@@ -95,10 +115,26 @@ Full-screen sizing in `bin/dev-tmux.sh`:
 - `.gitignore` excludes `__pycache__/`, `*.pyc`, `.venv`, and `.idea` so Python bytecode generated under `sudo` isn't tracked by Git.
 - If bytecode was previously committed on the Pi, run `sudo rm -rf pi/__pycache__ pi/widgets/__pycache__` and `git rm -r --cached pi/__pycache__ pi/widgets/__pycache__`.
 
+## Firewall Hardening (`ufw`)
+
+Restrict the State API (`8787/tcp`) to the Tailscale interface while keeping SSH reachable:
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow in on tailscale0 to any port 8787 proto tcp
+sudo ufw allow ssh
+# Optional: restrict SSH to Tailscale only (confirm Tailscale SSH works first!)
+# sudo ufw allow in on tailscale0 to any port 22 proto tcp
+# sudo ufw delete allow ssh
+sudo ufw enable
+sudo ufw status verbose
+```
+
 ## Open Deployment & Verification Tasks
 
 - End-to-end test: `POST /state` with `X-VanGogh-Key` and `X-VanGogh-Source` for `cochlear`, plus live XIAO ANCS/status serial events (incoming call, missed call, voicemail, unread text).
-- Harden network with `ufw` (restrict port `8787` to `tailscale0`).
+- ~~Harden network with `ufw` (restrict port `8787` to `tailscale0`).~~ *(Done)*
 - Transition from `bin/dev-tmux.sh` to a `systemd` unit running on `tty1`.
 
 ## Documentation Policy
