@@ -12,16 +12,19 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
 - `BoxState`:
   - `flags: dict[str, bool]` — Canonical state map.
   - `notification_counts: dict[str, int]` — Arrival/current counts for all keys in `NOTIFICATION_KEYS`.
+  - `active_alerts: dict[str, dict[str, str]]` — Active ANCS alert preview records keyed by `alert_id` (`id`, `kind`, `label`, `name`, `preview`, `ts`).
   - `serial_alive: bool` — Property synced to `flags["serial_alive"]`.
   - `last_api_source: str | None` — Most recent sanitized `X-VanGogh-Source` header.
   - `last_heartbeat_mono: float | None`, `last_heartbeat_ts: str | None` — Last XIAO heartbeat timestamps.
   - `mark_heartbeat(mono_ts, wall_ts=None)` — Sets `serial_alive=True` and updates timestamps.
+  - `upsert_alert(alert_id, kind, name, preview, wall_ts="") -> bool` — Stores or updates an active ANCS alert preview record.
+  - `remove_alert(alert_id) -> bool` — Removes an active alert preview record by `alert_id`.
   - `record_notification(key) -> dict[str, bool]` — Increments `notification_counts[key]` and sets `flags[key] = True`.
   - `decrement_notification(key) -> dict[str, bool]` — Decrements `notification_counts[key]` and clears `flags[key]` at `0`.
   - `sync_notifications(counts) -> dict[str, bool]` — Reconciles `notification_counts` and flags (`count > 0`) against an authoritative snapshot from a XIAO heartbeat.
-  - `clear_notifications(keys=None) -> dict[str, bool]` — Resets counts to `0` and flags to `False` for the given notification keys (defaults to all `NOTIFICATION_KEYS`).
+  - `clear_notifications(keys=None) -> dict[str, bool]` — Resets counts to `0`, flags to `False`, and removes matching entries from `active_alerts` (defaults to all `NOTIFICATION_KEYS`).
   - `apply_flags(patch) -> dict[str, bool]` — Applies boolean updates for known `FLAG_KEYS` and returns changed keys.
-  - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API (includes `notification_counts`).
+  - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API (includes `notification_counts` and `active_alerts`).
 
 ### `pixels.py`
 - `PixelConfig(pin=18, count=8, brightness=64, freq_hz=800_000, dma=10, invert=False, channel=0, frame_interval=0.05, dry_run=False)`
@@ -84,6 +87,7 @@ Mode priority (highest to lowest):
 
 ### `widgets/`
 - `CountBar(Horizontal)` (`counts.py`) — Large-numeral horizontal bar mounted directly below `#banner`, showing one tile per key in `NOTIFICATION_KEYS` (`TEXT`, `MISSED`, `VOICEMAIL`, `MAIL`, `OUTLOOK`, `TEAMS`). Each tile pairs a centered, **bold** Textual `Digits` counter on top with a horizontally centered source `Label` underneath; tiles dim when `0` and light up with their matching category color when `> 0`.
+- `PreviewBox(DataTable)` (`previews.py`) — Mounted above `AlertFeed` on the right side of `#main`. Displays active ANCS alerts (newest first) with explicit column widths: `TYPE` (`width=10`, color-coded category label), `FROM` (`width=20`, sender/title), and `PREVIEW` (message body or subtitle snippet). Updates immediately on alert add/remove and clears matching entries on `u`.
 - `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG` (`width=12`), `STATE` (`width=11`), and `TTL` (`width=7`) rows for `FLAG_SPECS` using explicit column widths and stored `_state_col_key` so `YES (N)` counts never clip. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
   - `NO` (non-health): dim gray
   - `RINGING`: bold red

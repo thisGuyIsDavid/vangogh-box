@@ -13,7 +13,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/pixels.py` — `PixelController` and `PixelConfig` driving NeoPixels on GPIO 18 via `rpi_ws281x`, with automatic dry-run fallback when hardware isn't available.
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
-- `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large `Digits` readout bar below `#banner`), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
+- `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
 
@@ -35,7 +35,7 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | `serial_alive` | `XIAO` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 | `ble_connected` | `BLE` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 
-`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival/current counts for `unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, and `teams_msg`, shown in `FlagRack` as `YES (N)` when active; 30-second XIAO `heartbeat` snapshots reconcile these counts against the phone's current alerts via `sync_notifications()`.
+`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival/current counts for `unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, and `teams_msg`, shown in `FlagRack` as `YES (N)` when active; 30-second XIAO `heartbeat` snapshots reconcile these counts against the phone's current alerts via `sync_notifications()`. `BoxState.active_alerts` stores active ANCS alert previews (`id`, `kind`, `label`, `name`, `preview`, `ts`) displayed in `PreviewBox` and included in `GET /state`.
 
 ## HTTP State API (`pi/api_server.py`)
 

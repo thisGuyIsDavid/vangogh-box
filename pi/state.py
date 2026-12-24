@@ -59,6 +59,7 @@ class BoxState:
     notification_counts: dict[str, int] = field(
         default_factory=lambda: {key: 0 for key in NOTIFICATION_KEYS}
     )
+    active_alerts: dict[str, dict[str, str]] = field(default_factory=dict)
     last_api_source: str | None = None
     last_heartbeat_mono: float | None = None
     last_heartbeat_ts: str | None = None
@@ -79,6 +80,33 @@ class BoxState:
         if wall_ts is not None:
             self.last_heartbeat_ts = wall_ts
 
+    def upsert_alert(
+        self,
+        alert_id: str | int,
+        kind: str,
+        name: str,
+        preview: str,
+        wall_ts: str = "",
+    ) -> bool:
+        """Insert or update an active ANCS alert preview record."""
+        key = str(alert_id)
+        entry = {
+            "id": key,
+            "kind": kind,
+            "label": FLAG_LABELS.get(kind, kind.upper()),
+            "name": name.strip() or "(unknown)",
+            "preview": preview.strip(),
+            "ts": wall_ts,
+        }
+        changed = self.active_alerts.get(key) != entry
+        self.active_alerts.pop(key, None)
+        self.active_alerts[key] = entry
+        return changed
+
+    def remove_alert(self, alert_id: str | int) -> bool:
+        """Remove an active alert preview record by alert_id."""
+        return self.active_alerts.pop(str(alert_id), None) is not None
+
     def record_notification(self, key: str) -> dict[str, bool]:
         """Increment a notification counter and mark its flag active."""
         if key not in NOTIFICATION_KEYS:
@@ -86,7 +114,6 @@ class BoxState:
         self.notification_counts[key] = self.notification_counts.get(key, 0) + 1
         was_active = bool(self.flags.get(key, False))
         self.flags[key] = True
-        # Always return key so UI refreshes the updated count.
         return {key: True} if not was_active or self.notification_counts[key] > 0 else {}
 
     def decrement_notification(self, key: str) -> dict[str, bool]:
@@ -122,14 +149,18 @@ class BoxState:
 
             if new_count != old_count or new_active != old_active:
                 changed[key] = new_active
+            if new_count == 0:
+                for aid in [k for k, v in self.active_alerts.items() if v.get("kind") == key]:
+                    self.active_alerts.pop(aid, None)
         return changed
 
     def clear_notifications(
         self,
         keys: tuple[str, ...] | list[str] | None = None,
     ) -> dict[str, bool]:
-        """Clear notification flags and reset their counts to zero."""
+        """Clear notification flags, reset counts to zero, and drop matching alert previews."""
         targets = NOTIFICATION_KEYS if keys is None else tuple(keys)
+        target_set = set(targets)
         changed: dict[str, bool] = {}
         for key in targets:
             if key not in NOTIFICATION_KEYS:
@@ -140,6 +171,8 @@ class BoxState:
             self.flags[key] = False
             if had_count or was_active:
                 changed[key] = False
+        for aid in [k for k, v in self.active_alerts.items() if v.get("kind") in target_set]:
+            self.active_alerts.pop(aid, None)
         return changed
 
     def apply_flags(self, patch: dict[str, object]) -> dict[str, bool]:
@@ -153,6 +186,8 @@ class BoxState:
                 changed[key] = value
             if key in NOTIFICATION_KEYS and not value:
                 self.notification_counts[key] = 0
+                for aid in [k for k, v in self.active_alerts.items() if v.get("kind") == key]:
+                    self.active_alerts.pop(aid, None)
         return changed
 
     def to_dict(self) -> dict[str, object]:
@@ -161,6 +196,7 @@ class BoxState:
             "flags": dict(self.flags),
             **self.flags,
             "notification_counts": dict(self.notification_counts),
+            "active_alerts": list(self.active_alerts.values()),
             "last_api_source": self.last_api_source,
             "last_heartbeat_ts": self.last_heartbeat_ts,
         }

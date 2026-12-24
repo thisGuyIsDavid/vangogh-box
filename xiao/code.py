@@ -130,7 +130,7 @@ class NotificationService:
     def _emit(self, payload):
         msg = payload.get("message")
         if isinstance(msg, dict):
-            for k in ("title", "subtitle", "detail"):
+            for k in ("title", "subtitle", "preview", "detail"):
                 if isinstance(msg.get(k), str):
                     msg[k] = msg[k].replace("\r", " ").replace("\n", " ")
         print(json.dumps(payload))
@@ -157,6 +157,11 @@ class NotificationService:
             subtitle = notification.subtitle or ""
         except Exception:
             subtitle = ""
+        try:
+            body = notification.message or ""
+        except Exception:
+            body = ""
+        preview = (body or subtitle)[:120]
 
         kind = _classify(cat_id, cat_name, app_id)
         entry = {
@@ -167,6 +172,7 @@ class NotificationService:
             "is_preexisting": notification.preexisting,
             "title": title,
             "subtitle": subtitle,
+            "preview": preview,
             "kind": kind,
         }
         self._seen_alerts[alert_id] = entry
@@ -211,6 +217,7 @@ class NotificationService:
                 "is_preexisting": entry["is_preexisting"],
                 "title": entry["title"],
                 "subtitle": entry["subtitle"],
+                "preview": entry["preview"],
             },
         })
 

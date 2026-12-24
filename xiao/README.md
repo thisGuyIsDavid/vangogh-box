@@ -29,7 +29,7 @@ CircuitPython firmware for the Seeed XIAO nRF52840 Sense acting as the BLE ANCS 
     ```
   - Matches `pi/serial_xiao.py` and `BoxState.sync_notifications()` on the Raspberry Pi.
 - **Notification Events**:
-  - Emits `type: "notification"` JSON lines including `event_id` (`"added"` / `"removed"`), `category_id`, `category`, `app_id`, `alert_id`, `is_preexisting`, `title`, and `subtitle` (with `\r`/`\n` sanitized).
+  - Emits `type: "notification"` JSON lines including `event_id` (`"added"` / `"removed"`), `category_id`, `category`, `app_id`, `alert_id`, `is_preexisting`, `title`, `subtitle`, and `preview` (message body capped to 120 chars, falling back to `subtitle`, with `\r`/`\n` sanitized).
 - **Exit Status**:
   - On exit, sets `onboard_light.is_error()` and prints `{"type": "status", "message": {"status": "DEAD"}}`.
 

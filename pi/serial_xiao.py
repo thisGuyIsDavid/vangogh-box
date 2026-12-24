@@ -200,17 +200,36 @@ class XiaoSerialReader:
             category = str(payload.get("category", msg.get("category", "")))
             app_id = str(payload.get("app_id", msg.get("app_id", "")))
             title = str(payload.get("title", msg.get("title", "")))
+            subtitle = str(payload.get("subtitle", msg.get("subtitle", "")))
+            preview = str(
+                payload.get(
+                    "preview",
+                    msg.get("preview", msg.get("body", msg.get("message", subtitle))),
+                )
+            )
+            alert_id = payload.get("alert_id", msg.get("alert_id"))
 
             flag_key = _classify_notification(category_id, category, app_id)
             removed = _is_removal_event(payload, msg)
+            alert_key = str(alert_id) if alert_id is not None else f"{flag_key}:{title}:{wall_ts}"
 
             if flag_key in NOTIFICATION_KEYS:
                 if removed:
                     changed.update(self.state.decrement_notification(flag_key))
+                    if alert_id is not None and self.state.remove_alert(alert_key):
+                        changed.setdefault(flag_key, bool(self.state.flags.get(flag_key, False)))
                 else:
                     changed.update(self.state.record_notification(flag_key))
-            elif flag_key == "ringing" and not removed:
-                patch["ringing"] = True
+                    if self.state.upsert_alert(alert_key, flag_key, title, preview, wall_ts):
+                        changed.setdefault(flag_key, True)
+            elif flag_key == "ringing":
+                if removed:
+                    if alert_id is not None and self.state.remove_alert(alert_key):
+                        changed.setdefault("ringing", bool(self.state.flags.get("ringing", False)))
+                else:
+                    patch["ringing"] = True
+                    if self.state.upsert_alert(alert_key, flag_key, title, preview, wall_ts):
+                        changed.setdefault("ringing", True)
 
             label = app_id or category or "ANCS"
             action_tag = "REMOVED " if removed else ""

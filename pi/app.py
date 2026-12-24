@@ -18,7 +18,7 @@ from pixels import PixelConfig, PixelController
 from serial_xiao import XiaoSerialReader
 from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS, yn
 from watchdog import StateWatchdog
-from widgets import AlertFeed, CountBar, FlagRack
+from widgets import AlertFeed, CountBar, FlagRack, PreviewBox
 
 
 def _env_int(name: str, default: int) -> int:
@@ -89,8 +89,16 @@ class VanGoghConsole(App):
         width: 38;
         border: tall $primary;
     }
-    #feed {
+    #right {
         width: 1fr;
+    }
+    #previews {
+        height: 1fr;
+        min-height: 7;
+        border: tall $accent;
+    }
+    #feed {
+        height: 1fr;
         border: tall $secondary;
     }
     """
@@ -157,8 +165,11 @@ class VanGoghConsole(App):
         with Horizontal(id="main"):
             with Vertical(id="flags"):
                 yield FlagRack(id="flag-rack")
-            with Vertical(id="feed"):
-                yield AlertFeed(id="alert-feed")
+            with Vertical(id="right"):
+                with Vertical(id="previews"):
+                    yield PreviewBox(id="preview-box")
+                with Vertical(id="feed"):
+                    yield AlertFeed(id="alert-feed")
         yield Footer()
 
     async def on_mount(self) -> None:
@@ -289,6 +300,10 @@ class VanGoghConsole(App):
             pass
         try:
             self.query_one("#flag-rack", FlagRack).sync_state(self.state)
+        except NoMatches:
+            pass
+        try:
+            self.query_one("#preview-box", PreviewBox).sync_state(self.state)
         except NoMatches:
             pass
 
