@@ -2,10 +2,12 @@ import asyncio
 import os
 from pathlib import Path
 import signal
+import threading
 from typing import Any
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.widgets import Footer, Header, Static
 
 from api_server import StateApiServer
@@ -118,6 +120,16 @@ class HallSensorBridge:
             self._sensor = None
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
 class VanGoghConsole(App):
     """Headless-friendly Textual TUI for Van Gogh Box."""
 
@@ -156,14 +168,14 @@ class VanGoghConsole(App):
         self.state = BoxState()
         self.watchdog = StateWatchdog()
         self.pixels = PixelController(
-            count=int(os.environ.get("VANGOGH_PIXEL_COUNT", "8")),
-            pin=int(os.environ.get("VANGOGH_PIXEL_PIN", "18")),
+            count=_env_int("VANGOGH_PIXEL_COUNT", 8),
+            pin=_env_int("VANGOGH_PIXEL_PIN", 18),
         )
         self.hall = HallSensorBridge(
-            pin=int(os.environ.get("VANGOGH_HALL_PIN", "27")),
+            pin=_env_int("VANGOGH_HALL_PIN", 27),
         )
-        self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0")
-        self.api_port = int(os.environ.get("VANGOGH_API_PORT", "8787"))
+        self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
+        self.api_port = _env_int("VANGOGH_API_PORT", 8787)
         self.api_key = os.environ.get("VANGOGH_API_KEY") or None
         self.api = StateApiServer(
             state=self.state,
@@ -171,7 +183,9 @@ class VanGoghConsole(App):
             on_log=self._append_api_log,
             api_key=self.api_key,
         )
+        self._main_thread_id: int | None = None
         self._shutting_down = False
+        self._shutdown_task: asyncio.Task[None] | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -184,29 +198,52 @@ class VanGoghConsole(App):
         yield Footer()
 
     async def on_mount(self) -> None:
+        self._main_thread_id = threading.get_ident()
         pixel_status = self.pixels.start()
         hall_status = self.hall.start(self._on_hall_change)
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
-                loop.add_signal_handler(sig, lambda: asyncio.create_task(self._shutdown()))
+                loop.add_signal_handler(sig, self._request_signal_shutdown)
             except NotImplementedError:
                 pass
 
-        await self.api.start(host=self.api_host, port=self.api_port)
+        try:
+            await self.api.start(host=self.api_host, port=self.api_port)
+        except Exception as exc:
+            feed = self._safe_feed()
+            if feed is not None:
+                feed.append_event("api-err", f"Bind failed {self.api_host}:{self.api_port}: {exc}")
+            await self._shutdown_and_exit()
+            return
 
-        feed = self.query_one("#alert-feed", AlertFeed)
+        feed = self._safe_feed()
         flags_tracked = ", ".join(spec.key for spec in FLAG_SPECS)
         auth_mode = "key-required" if self.api_key else "OPEN"
-        feed.append_event("boot", f"Pixels: {pixel_status} | Hall: {hall_status}")
-        feed.append_event(
-            "api",
-            f"Listening on {self.api_host}:{self.api_port} ({auth_mode}) | flags=[{flags_tracked}]",
-        )
+        if feed is not None:
+            feed.append_event("boot", f"Pixels: {pixel_status} | Hall: {hall_status}")
+            feed.append_event(
+                "api",
+                f"Listening on {self.api_host}:{self.api_port} ({auth_mode}) | flags=[{flags_tracked}]",
+            )
 
         self.set_interval(2.0, self._on_watchdog_tick)
         self._sync_ui_and_pixels()
+
+    def _safe_feed(self) -> AlertFeed | None:
+        try:
+            return self.query_one("#alert-feed", AlertFeed)
+        except NoMatches:
+            return None
+
+    def _request_signal_shutdown(self) -> None:
+        if self._shutdown_task is None or self._shutdown_task.done():
+            self._shutdown_task = asyncio.create_task(self._shutdown_and_exit())
+
+    async def _shutdown_and_exit(self) -> None:
+        await self._shutdown()
+        self.exit()
 
     async def on_unmount(self) -> None:
         await self._shutdown()
@@ -219,22 +256,37 @@ class VanGoghConsole(App):
         self.hall.stop()
         self.pixels.stop()
 
+    def _write_feed_event(self, source: str, message: str) -> None:
+        feed = self._safe_feed()
+        if feed is not None:
+            feed.append_event(source, message)
+
     def _append_api_log(self, message: str) -> None:
-        feed = self.query_one("#alert-feed", AlertFeed)
         if message.startswith("[API:") and "]" in message:
             close_idx = message.index("]")
-            source = message[5:close_idx]
+            source = f"api:{message[5:close_idx]}"
             rest = message[close_idx + 1 :].lstrip()
-            feed.append_event(f"api:{source}", rest)
         else:
-            feed.append_event("api", message)
+            source = "api"
+            rest = message
+
+        if self._main_thread_id is not None and threading.get_ident() != self._main_thread_id:
+            try:
+                self.call_from_thread(self._write_feed_event, source, rest)
+            except Exception:
+                pass
+        else:
+            self._write_feed_event(source, rest)
 
     def _on_hall_change(self, activated: bool) -> None:
         changed = self.state.apply_flags({"door_open": bool(activated)})
         if changed:
             if activated:
                 self.watchdog.touch(["door_open"])
-            self.call_from_thread(self._handle_local_change, "hall", changed)
+            try:
+                self.call_from_thread(self._handle_local_change, "hall", changed)
+            except Exception:
+                pass
 
     def _on_api_flags_changed(self, changed: dict[str, bool]) -> None:
         active_keys = [k for k, v in changed.items() if v]
@@ -244,29 +296,42 @@ class VanGoghConsole(App):
 
     def _handle_local_change(self, source: str, changed: dict[str, bool]) -> None:
         summary = ", ".join(f"{k}={'YES' if v else 'NO'}" for k, v in changed.items())
-        self.query_one("#alert-feed", AlertFeed).append_event(source, f"State -> {summary}")
+        self._write_feed_event(source, f"State -> {summary}")
         self._sync_ui_and_pixels()
 
     def _on_watchdog_tick(self) -> None:
+        if self._shutting_down:
+            return
         expired = self.watchdog.expire_stale(self.state)
         if expired:
             summary = ", ".join(f"{k}=NO(ttl)" for k in expired)
-            self.query_one("#alert-feed", AlertFeed).append_event("watchdog", f"Expired {summary}")
+            self._write_feed_event("watchdog", f"Expired {summary}")
             self._sync_ui_and_pixels()
 
     def _sync_ui_and_pixels(self) -> None:
-        self.query_one("#flag-rack", FlagRack).sync_state(self.state)
+        if self._shutting_down:
+            return
+        try:
+            self.query_one("#flag-rack", FlagRack).sync_state(self.state)
+        except NoMatches:
+            pass
+
         mode = self.pixels.apply_state(self.state)
 
-        src = self.state.last_api_source or "none"
+        src = getattr(self.state, "last_api_source", None) or "none"
         banner_bits = [f"VAN GOGH BOX  |  {mode}", f"LAST:{src}"]
         for spec in FLAG_SPECS:
             val = "YES" if self.state.flags.get(spec.key, False) else "NO"
             banner_bits.append(f"{spec.label}={val}")
-        self.query_one("#banner", Static).update("  |  ".join(banner_bits))
+        try:
+            self.query_one("#banner", Static).update("  |  ".join(banner_bits))
+        except NoMatches:
+            pass
 
     def action_clear_alerts(self) -> None:
-        self.query_one("#alert-feed", AlertFeed).clear()
+        feed = self._safe_feed()
+        if feed is not None:
+            feed.clear()
 
     def action_reset_transient(self) -> None:
         patch = {
@@ -277,7 +342,7 @@ class VanGoghConsole(App):
         changed = self.state.apply_flags(patch)
         if changed:
             summary = ", ".join(f"{k}=NO" for k in changed)
-            self.query_one("#alert-feed", AlertFeed).append_event("ui", f"Cleared {summary}")
+            self._write_feed_event("ui", f"Cleared {summary}")
             self._sync_ui_and_pixels()
 
 
@@ -289,7 +354,11 @@ def main() -> None:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)
-            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
 
     app = VanGoghConsole()
     app.run()
