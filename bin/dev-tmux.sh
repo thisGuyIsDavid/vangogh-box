@@ -7,6 +7,7 @@ PI_DIR="${REPO_DIR}/pi"
 VENV_PY="${REPO_DIR}/venv/bin/python"
 ENV_FILE="/etc/vangogh-box/env"
 LOG_FILE="/tmp/vangogh-tmux.log"
+RUNNER_SCRIPT="/tmp/vangogh-run.sh"
 API_PORT="${VANGOGH_API_PORT:-8787}"
 
 usage() {
@@ -68,17 +69,10 @@ attach_session() {
   sudo tmux attach -d -t "$SESSION"
 }
 
-start_session() {
-  stop_existing
-  get_term_size
-
-  sudo mkdir -p /etc/vangogh-box
-  sudo touch "$LOG_FILE"
-  sudo chmod 666 "$LOG_FILE"
-
-  # Build a single quoted command for the root tmux pane so env vars load cleanly.
-  local inner_cmd
-  inner_cmd=$(cat <<EOF
+write_runner() {
+  sudo tee "$RUNNER_SCRIPT" >/dev/null <<EOF
+#!/usr/bin/env bash
+set -u
 set -a
 [ -f "${ENV_FILE}" ] && . "${ENV_FILE}"
 set +a
@@ -89,12 +83,26 @@ export VANGOGH_API_PORT="${API_PORT}"
 export VANGOGH_PIXEL_COUNT="\${VANGOGH_PIXEL_COUNT:-8}"
 export VANGOGH_PIXEL_PIN="\${VANGOGH_PIXEL_PIN:-18}"
 export VANGOGH_HALL_PIN="\${VANGOGH_HALL_PIN:-27}"
-cd "${PI_DIR}"
-exec "${VENV_PY}" "${PI_DIR}/app.py" 2>>"${LOG_FILE}"
+cd "${PI_DIR}" || exit 1
+echo "[\$(date -Is)] Starting app.py (\$(tput cols 2>/dev/null || echo ?)x\$(tput lines 2>/dev/null || echo ?))" >>"${LOG_FILE}"
+"${VENV_PY}" "${PI_DIR}/app.py" 2>>"${LOG_FILE}"
+rc=\$?
+echo "[\$(date -Is)] app.py exited with code \${rc}" >>"${LOG_FILE}"
+exit "\$rc"
 EOF
-)
+  sudo chmod 755 "$RUNNER_SCRIPT"
+}
 
-  sudo tmux new-session -d -x "$COLS" -y "$LINES" -s "$SESSION" "bash -lc $(printf '%q' "$inner_cmd")"
+start_session() {
+  stop_existing
+  get_term_size
+
+  sudo mkdir -p /etc/vangogh-box
+  sudo touch "$LOG_FILE"
+  sudo chmod 644 "$LOG_FILE"
+  write_runner
+
+  sudo tmux new-session -d -x "$COLS" -y "$LINES" -s "$SESSION" "$RUNNER_SCRIPT"
   configure_fullscreen
   sleep 1
 
