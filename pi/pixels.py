@@ -144,11 +144,11 @@ class PixelController:
 
     def _select_mode(self) -> str:
         flags = self.state.flags
-        # Priority: ringing > door_open > cochlear > connected > serial_only > standby.
+        # Priority: ringing > coffee > cochlear > connected > serial_only > standby.
         if flags.get("ringing", False):
             return "ALERT:RINGING"
-        if flags.get("door_open", False):
-            return "ALERT:DOOR"
+        if flags.get("coffee", False):
+            return "ALERT:COFFEE"
         if flags.get("cochlear", False):
             return "COCHLEAR:ON"
         if flags.get("ble_connected", False) and flags.get("serial_alive", False):
@@ -166,10 +166,10 @@ class PixelController:
             color: RGB = (255, 140, 0) if on else (180, 0, 0)
             return [color] * n
 
-        if mode == "ALERT:DOOR":
-            # Pulsing red-orange alert while door_open is active.
+        if mode == "ALERT:COFFEE":
+            # Warm pulsing orange alert while coffee coaster sensor is active.
             pulse = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(frame * 0.25))
-            c: RGB = (int(255 * pulse), int(40 * pulse), 0)
+            c: RGB = (int(255 * pulse), int(95 * pulse), 0)
             return [c] * n
 
         if mode == "COCHLEAR:ON":

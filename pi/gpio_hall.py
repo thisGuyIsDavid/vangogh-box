@@ -70,8 +70,8 @@ class HallSensorBridge:
 
             # Sync initial pin state once on startup.
             initial = bool(device.is_active)
-            changed = self.state.apply_flags({"door_open": initial})
-            self._log(f"[HALL] Listening on GPIO {self.config.pin} (initial={yn(initial)})")
+            changed = self.state.apply_flags({"coffee": initial})
+            self._log(f"Listening on GPIO {self.config.pin} (initial={yn(initial)})")
             if changed and self.on_flags_changed is not None:
                 self.on_flags_changed(changed)
         except Exception as exc:
@@ -111,10 +111,10 @@ class HallSensorBridge:
             self._apply_on_ui_thread(active)
 
     def _apply_on_ui_thread(self, active: bool) -> None:
-        changed = self.state.apply_flags({"door_open": active})
+        changed = self.state.apply_flags({"coffee": active})
         if not changed:
             return
-        self._log(f"[HALL] GPIO {self.config.pin} -> door_open={yn(active)}")
+        self._log(f"GPIO {self.config.pin} -> coffee={yn(active)}")
         if self.on_flags_changed is not None:
             self.on_flags_changed(changed)
 

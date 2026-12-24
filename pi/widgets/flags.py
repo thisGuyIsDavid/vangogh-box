@@ -1,6 +1,25 @@
+"""Color-coded DataTable widget displaying tracked BoxState flags."""
+
+from rich.text import Text
 from textual.widgets import DataTable
 
 from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS
+
+_HEALTH_KEYS = frozenset({"serial_alive", "ble_connected"})
+
+_ACTIVE_STYLES: dict[str, str] = {
+    "ringing": "bold bright_red",
+    "coffee": "bold #ff8c00",
+    "cochlear": "bold bright_cyan",
+    "unread_text": "bold bright_cyan",
+    "missed_call": "bold bright_yellow",
+    "voicemail": "bold bright_yellow",
+    "apple_mail": "bold bright_blue",
+    "outlook_mail": "bold bright_blue",
+    "teams_msg": "bold bright_magenta",
+    "serial_alive": "bold bright_green",
+    "ble_connected": "bold bright_green",
+}
 
 
 class FlagRack(DataTable):
@@ -17,7 +36,8 @@ class FlagRack(DataTable):
         self._state_col_key = state_col
         for spec in FLAG_SPECS:
             ttl_label = f"{int(spec.ttl_seconds)}s" if spec.ttl_seconds else "latch"
-            row_key = self.add_row(spec.label, "NO", ttl_label, key=spec.key)
+            initial_state = Text("NO", style="red" if spec.key in _HEALTH_KEYS else "dim")
+            row_key = self.add_row(spec.label, initial_state, ttl_label, key=spec.key)
             self._row_keys[spec.key] = row_key
 
     def sync_state(self, state: BoxState) -> None:
@@ -28,9 +48,14 @@ class FlagRack(DataTable):
             if row_key is None:
                 continue
             active = bool(state.flags.get(spec.key, False))
-            if active and spec.key in NOTIFICATION_KEYS:
-                count = state.notification_counts.get(spec.key, 0)
-                label = f"YES ({count})" if count > 0 else "YES"
+            if active:
+                if spec.key in NOTIFICATION_KEYS:
+                    count = state.notification_counts.get(spec.key, 0)
+                    label = f"YES ({count})" if count > 0 else "YES"
+                else:
+                    label = "YES"
+                style = _ACTIVE_STYLES.get(spec.key, "bold white")
             else:
-                label = "YES" if active else "NO"
-            self.update_cell(row_key, self._state_col_key, label)
+                label = "NO"
+                style = "red" if spec.key in _HEALTH_KEYS else "dim"
+            self.update_cell(row_key, self._state_col_key, Text(label, style=style))

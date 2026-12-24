@@ -34,19 +34,19 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
 
 Mode priority (highest to lowest):
 
-| Priority | Condition | Mode | Animation |
-| --- | --- | --- | --- |
-| 1 | `ringing` | `ALERT:RINGING` | Fast amber/red strobe |
-| 2 | `door_open` | `ALERT:DOOR` | Pulsing red-orange |
-| 3 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 |
-| 4 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath |
-| 5 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat |
-| 6 | *(none)* | `STANDBY` | All pixels off |
+| Priority | Condition | Mode | Animation | Banner CSS Class |
+| --- | --- | --- | --- | --- |
+| 1 | `ringing` | `ALERT:RINGING` | Fast amber/red strobe | `mode-ringing` |
+| 2 | `coffee` | `ALERT:COFFEE` | Pulsing orange | `mode-coffee` |
+| 3 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 | `mode-cochlear` |
+| 4 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath | `mode-connected` |
+| 5 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat | `mode-serial` |
+| 6 | *(none)* | `STANDBY` | All pixels off | `mode-standby` |
 
 ### `gpio_hall.py`
 - `HallConfig(pin=27, pull_up=True, active_state=None, bounce_time=0.05, dry_run=False)`
 - `HallSensorBridge(app, state, config=None, on_flags_changed=None, on_log=None)`:
-  - `start() -> str` — Attaches `gpiozero.DigitalInputDevice` callbacks (or dry-run) and syncs initial pin state into `door_open`. Returns a status string.
+  - `start() -> str` — Attaches `gpiozero.DigitalInputDevice` callbacks (or dry-run) and syncs initial pin state into `coffee` (custom magnetic coffee coaster). Returns a status string.
   - `stop()` — Detaches callbacks and closes the device.
   - Dispatches state updates to the Textual thread via `app.call_from_thread(...)` when available.
 
@@ -83,14 +83,23 @@ Mode priority (highest to lowest):
   - `expire_stale(state, now=None) -> dict[str, bool]` — Resets expired transient flags to `False`.
 
 ### `widgets/`
-- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`. Active notification flags with counts > 0 render as `YES (N)`.
-- `AlertFeed(RichLog)` (`feed.py`) — Timestamped, source-tagged event log.
+- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
+  - `NO` (non-health): dim gray
+  - `RINGING`: bold red
+  - `COFFEE`: bold orange (`#ff8c00`)
+  - `COCHLEAR`: bold cyan
+  - `TEXT`, `MAIL`, `OUTLOOK`: bright cyan/blue
+  - `MISSED`, `VOICEMAIL`: bold yellow/amber
+  - `TEAMS`: bright magenta
+  - `XIAO`, `BLE`: green when `YES`, red when `NO`
+- `AlertFeed(RichLog)` (`feed.py`) — Timestamped, **single-tag** color-coded event log. Automatically strips redundant leading module prefixes (`[PIXELS]`, `[HALL]`, `[SERIAL]`, `[API]`, `[XIAO]`). Timestamp is dim; `[source]` tags are colored by subsystem (`pixels` magenta, `xiao` cyan, `hall` orange, `api:*` green, `watchdog` yellow, `boot` bright blue, errors red).
 - Note: the legacy duplicate `widgets/rack.py` has been removed.
 
 ### `app.py`
 - `VanGoghConsole(App)`:
   - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
-  - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread texts, missed calls, and voicemails).
+  - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode`.
+  - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread notification flags and counts).
   - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.
   - Routes off-thread logs and XIAO flag updates safely through `call_from_thread(...)`.
   - Touches watchdog timestamps on active transient flag changes from API, XIAO, and Hall callbacks.

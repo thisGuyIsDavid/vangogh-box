@@ -20,7 +20,7 @@ class FlagSpec:
 
 FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("ringing", "RINGING", default=False, ttl_seconds=30.0),
-    FlagSpec("door_open", "DOOR", default=False, ttl_seconds=120.0),
+    FlagSpec("coffee", "COFFEE", default=False, ttl_seconds=120.0),
     FlagSpec("cochlear", "COCHLEAR", default=False, ttl_seconds=None),
     FlagSpec("unread_text", "TEXT", default=False, ttl_seconds=None),
     FlagSpec("missed_call", "MISSED", default=False, ttl_seconds=None),

@@ -52,6 +52,36 @@ class VanGoghConsole(App):
         background: $panel;
         border: tall $accent;
     }
+    #banner.mode-ringing {
+        background: #5c1010;
+        border: tall #ff3b30;
+        color: #fff5f5;
+    }
+    #banner.mode-coffee {
+        background: #4d2600;
+        border: tall #ff8c00;
+        color: #fff7ed;
+    }
+    #banner.mode-cochlear {
+        background: #083344;
+        border: tall #22d3ee;
+        color: #ecfeff;
+    }
+    #banner.mode-connected {
+        background: #0b3b1e;
+        border: tall #22c55e;
+        color: #f0fdf4;
+    }
+    #banner.mode-serial {
+        background: #423104;
+        border: tall #eab308;
+        color: #fefce8;
+    }
+    #banner.mode-standby {
+        background: $panel;
+        border: tall #52525b;
+        color: #a1a1aa;
+    }
     #main {
         height: 1fr;
     }
@@ -265,8 +295,20 @@ class VanGoghConsole(App):
         for spec in FLAG_SPECS:
             val = yn(bool(self.state.flags.get(spec.key, False)))
             banner_bits.append(f"{spec.label}={val}")
+        mode_classes = {
+            "ALERT:RINGING": "mode-ringing",
+            "ALERT:COFFEE": "mode-coffee",
+            "COCHLEAR:ON": "mode-cochlear",
+            "CONNECTED": "mode-connected",
+            "SERIAL:ONLY": "mode-serial",
+            "STANDBY": "mode-standby",
+        }
         try:
-            self.query_one("#banner", Static).update("  |  ".join(banner_bits))
+            banner = self.query_one("#banner", Static)
+            for cls in mode_classes.values():
+                banner.remove_class(cls)
+            banner.add_class(mode_classes.get(mode, "mode-standby"))
+            banner.update("  |  ".join(banner_bits))
         except NoMatches:
             pass
 

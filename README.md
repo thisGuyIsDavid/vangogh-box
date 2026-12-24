@@ -1,30 +1,30 @@
 # Van Gogh Box
 
-Raspberry Pi–based alert and device-state console that tracks real-world household and personal signals (incoming/missed phone calls, unread texts, voicemails, door open/close, cochlear implant status, and XIAO serial/BLE health), drives a physical NeoPixel indicator strip, and renders a headless-friendly Textual TUI (`VanGoghConsole`).
+Raspberry Pi–based alert and device-state console that tracks real-world household and personal signals (incoming/missed phone calls, unread texts, voicemails, emails, Teams messages, coffee coaster Hall sensor, cochlear implant status, and XIAO serial/BLE health), drives a physical NeoPixel indicator strip, and renders a color-coded, headless-friendly Textual TUI (`VanGoghConsole`).
 
 ## Architecture & Repository Layout
 
 Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicated modules:
 
 - `pi/state.py` — Single source of truth for flags (`FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`), `NOTIFICATION_KEYS`, `yn()` formatting helper, and the `BoxState` dataclass (including `serial_alive` property sync, `mark_heartbeat()`, and `notification_counts`).
-- `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
+- `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
 - `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` (`GET /state`, `POST /state`) with HMAC-verified `X-VanGogh-Key` auth and header-only `X-VanGogh-Source` tracking.
-- `pi/serial_xiao.py` — `XiaoSerialReader` reading JSON-line ANCS/status events from a Seeed XIAO nRF52840 Sense over USB (`serial_asyncio`, 115200 baud), classifying incoming calls, missed calls, voicemails, and unread texts.
+- `pi/serial_xiao.py` — `XiaoSerialReader` reading JSON-line ANCS/status/heartbeat events from a Seeed XIAO nRF52840 Sense over USB (`serial_asyncio`, 115200 baud), classifying incoming calls, missed calls, voicemails, unread texts, Apple Mail, Outlook, and Teams messages.
 - `pi/pixels.py` — `PixelController` and `PixelConfig` driving NeoPixels on GPIO 18 via `rpi_ws281x`, with automatic dry-run fallback when hardware isn't available.
-- `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`) into `door_open` on the UI thread.
+- `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
-- `pi/widgets/` — Textual widgets: `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags) and `AlertFeed` (`feed.py`), exported from `__init__.py`.
+- `pi/widgets/` — Textual widgets: color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags) and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
 
-See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, and NeoPixel mode priority.
+See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, UI color coding, and NeoPixel mode priority.
 
 ## State Registry (`pi/state.py`)
 
 | Key | Label | Default | TTL | Source |
 | --- | --- | --- | --- | --- |
 | `ringing` | `RINGING` | `False` | `30s` (transient) | XIAO ANCS incoming call events, HTTP API |
-| `door_open` | `DOOR` | `False` | `120s` (transient) | GPIO 27 Hall sensor, HTTP API |
+| `coffee` | `COFFEE` | `False` | `120s` (transient) | GPIO 27 Hall sensor (coffee coaster), HTTP API |
 | `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API |
 | `unread_text` | `TEXT` | `False` | Latch (no TTL) | XIAO ANCS SMS/iMessage events, HTTP API |
 | `missed_call` | `MISSED` | `False` | Latch (no TTL) | XIAO ANCS missed call events, HTTP API |
@@ -73,7 +73,7 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_API_PORT` | `8787` | API listen port |
 | `VANGOGH_PIXEL_COUNT` | `8` | NeoPixel LED count |
 | `VANGOGH_PIXEL_PIN` | `18` | BCM GPIO pin for NeoPixels |
-| `VANGOGH_HALL_PIN` | `27` | BCM GPIO pin for Hall sensor |
+| `VANGOGH_HALL_PIN` | `27` | BCM GPIO pin for Hall sensor (coffee coaster) |
 | `VANGOGH_DISABLE_HALL` | `false` | Set `1`/`true`/`yes`/`on` to force Hall dry-run |
 | `VANGOGH_XIAO_PORT` | Seeed by-id path | Override serial device path for XIAO |
 
@@ -108,7 +108,7 @@ Full-screen sizing in `bin/dev-tmux.sh`:
 - `q` — Quit cleanly
 - `c` — Clear the event feed log
 - `r` — Reset all transient flags (those with a TTL in `FLAG_SPECS`)
-- `u` — Clear unread notification flags (`unread_text`, `missed_call`, `voicemail`) and reset their counts to `0`
+- `u` — Clear unread notification flags (`unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, `teams_msg`) and reset their counts to `0`
 
 ## Repository Hygiene
 
@@ -133,10 +133,10 @@ sudo ufw status verbose
 
 ## Open Deployment & Verification Tasks
 
-- End-to-end test: `POST /state` with `X-VanGogh-Key` and `X-VanGogh-Source` for `cochlear`, plus live XIAO ANCS/status serial events (incoming call, missed call, voicemail, unread text).
+- End-to-end test: `POST /state` with `X-VanGogh-Key` and `X-VanGogh-Source` for `cochlear`, plus live XIAO ANCS/status serial events (incoming call, missed call, voicemail, unread text, Apple Mail, Outlook, Teams).
 - ~~Harden network with `ufw` (restrict port `8787` to `tailscale0`).~~ *(Done)*
 - Transition from `bin/dev-tmux.sh` to a `systemd` unit running on `tty1`.
 
 ## Documentation Policy
 
-Keep `README.md` and `pi/README.md` in sync with the codebase whenever modules, flags, interfaces, or operational workflows change. Review and update documentation before presenting any new or modified code.
+Keep `README.md`, `pi/README.md`, and `xiao/README.md` in sync with the codebase whenever modules, flags, interfaces, or operational workflows change. Review and update documentation before presenting any new or modified code.
