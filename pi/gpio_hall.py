@@ -22,7 +22,7 @@ class HallConfig:
 
 
 class HallSensorBridge:
-    """Bridges gpiozero Hall sensor events into BoxState.flags['door_open'] on the UI thread."""
+    """Bridges gpiozero Hall sensor events into BoxState.flags['coffee'] on the UI thread."""
 
     def __init__(
         self,

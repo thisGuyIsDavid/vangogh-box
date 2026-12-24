@@ -18,7 +18,7 @@ from pixels import PixelConfig, PixelController
 from serial_xiao import XiaoSerialReader
 from state import BoxState, FLAG_SPECS, yn
 from watchdog import StateWatchdog
-from widgets import AlertFeed, FlagRack
+from widgets import AlertFeed, CountBar, FlagRack
 
 
 def _env_int(name: str, default: int) -> int:
@@ -153,6 +153,7 @@ class VanGoghConsole(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield Static("VAN GOGH BOX  |  BOOTING", id="banner")
+        yield CountBar(id="count-bar")
         with Horizontal(id="main"):
             with Vertical(id="flags"):
                 yield FlagRack(id="flag-rack")
@@ -282,6 +283,10 @@ class VanGoghConsole(App):
     def _sync_ui_and_pixels(self, changed: dict[str, bool] | None = None) -> None:
         if self._shutting_down:
             return
+        try:
+            self.query_one("#count-bar", CountBar).sync_state(self.state)
+        except NoMatches:
+            pass
         try:
             self.query_one("#flag-rack", FlagRack).sync_state(self.state)
         except NoMatches:

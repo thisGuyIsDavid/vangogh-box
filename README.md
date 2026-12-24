@@ -13,7 +13,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/pixels.py` — `PixelController` and `PixelConfig` driving NeoPixels on GPIO 18 via `rpi_ws281x`, with automatic dry-run fallback when hardware isn't available.
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
-- `pi/widgets/` — Textual widgets: color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags) and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
+- `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large `Digits` readout bar below `#banner`), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
 
