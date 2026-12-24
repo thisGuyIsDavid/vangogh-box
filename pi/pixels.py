@@ -1,3 +1,5 @@
+"""Asyncio NeoPixel indicator strip controller driven by BoxState."""
+
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -12,6 +14,8 @@ OnPixelLog = Callable[[str], None]
 
 @dataclass(frozen=True)
 class PixelConfig:
+    """Hardware and animation configuration for the NeoPixel strip."""
+
     pin: int = 18  # BCM GPIO pin (18 = PWM0, 12/13/18/21 depending on channel)
     count: int = 8
     brightness: int = 64  # 0..255 for rpi_ws281x
@@ -21,6 +25,7 @@ class PixelConfig:
     channel: int = 0
     frame_interval: float = 0.05
     dry_run: bool = False
+
 
 class _HardwareStrip:
     """Thin adapter around rpi_ws281x.PixelStrip so hardware calls stay isolated."""
@@ -78,19 +83,29 @@ class PixelController:
         self._last_mode: str = ""
         self._last_logged_mode: str = ""
         self._frame: int = 0
+        self.backend: str = "dry-run"
+
+    @property
+    def current_mode(self) -> str:
+        """Return the highest-priority indicator mode for the current BoxState."""
+        return self._select_mode()
 
     def start(self) -> asyncio.Task[None]:
+        """Initialize hardware (with dry-run fallback) and start the animation task."""
         if not self.config.dry_run:
             try:
                 self._strip = _HardwareStrip(self.config)
+                self.backend = f"rpi_ws281x(gpio={self.config.pin})"
                 self._log(
                     f"[PIXELS] Initialized {self.config.count} LEDs on GPIO {self.config.pin} "
                     f"(brightness={self.config.brightness})"
                 )
             except Exception as exc:
                 self._strip = None
+                self.backend = f"dry-run({type(exc).__name__})"
                 self._log(f"[PIXELS] Hardware unavailable ({exc}); running in dry-run mode")
         else:
+            self.backend = "dry-run(config)"
             self._log(f"[PIXELS] Dry-run enabled ({self.config.count} LEDs)")
 
         if self._task is None or self._task.done():
@@ -99,6 +114,7 @@ class PixelController:
         return self._task
 
     async def stop(self) -> None:
+        """Cancel the animation task and clear the LED strip."""
         self._stop_event.set()
         self._dirty_event.set()
         if self._task is not None and not self._task.done():
@@ -111,7 +127,7 @@ class PixelController:
         self._clear_strip()
 
     def notify_flags_changed(self, changed: dict[str, Any] | None = None) -> None:
-        """Called from _on_flags_changed; wakes the animation task immediately."""
+        """Wake the animation task immediately after BoxState changes."""
         _ = changed
         self._dirty_event.set()
 
@@ -127,64 +143,52 @@ class PixelController:
                 pass
 
     def _select_mode(self) -> str:
-        # Highest-priority cues win so alerts aren't masked by idle status.
-        if self.state.ringing:
-            return "ringing"
-        if self.state.roger_cmd:
-            return "roger"
-        if self.state.hall_field:
-            return "hall_field"
-        if self.state.ble_connected and self.state.serial_alive:
-            return "connected"
-        if self.state.serial_alive:
-            return "serial_only"
-        return "standby"
+        flags = self.state.flags
+        # Priority: ringing > door_open > cochlear > connected > serial_only > standby.
+        if flags.get("ringing", False):
+            return "ALERT:RINGING"
+        if flags.get("door_open", False):
+            return "ALERT:DOOR"
+        if flags.get("cochlear", False):
+            return "COCHLEAR:ON"
+        if flags.get("ble_connected", False) and flags.get("serial_alive", False):
+            return "CONNECTED"
+        if flags.get("serial_alive", False):
+            return "SERIAL:ONLY"
+        return "STANDBY"
 
     def _render_frame(self, mode: str, frame: int) -> list[RGB]:
         n = max(1, self.config.count)
 
-        if mode == "ringing":
+        if mode == "ALERT:RINGING":
             # Fast amber/red strobe for incoming/missed calls.
             on = (frame // 2) % 2 == 0
             color: RGB = (255, 140, 0) if on else (180, 0, 0)
             return [color] * n
 
-        if mode == "roger":
-            # Sweeping cyan/blue chase while Roger relay command is active.
-            head = frame % n
-            colors: list[RGB] = []
-            for i in range(n):
-                dist = (head - i) % n
-                if dist == 0:
-                    colors.append((0, 220, 255))
-                elif dist == 1:
-                    colors.append((0, 70, 110))
-                else:
-                    colors.append((0, 10, 20))
-            return colors
-
-        if mode == "hall_field":
-            # Solid violet pulse when Hall sensor detects a field.
+        if mode == "ALERT:DOOR":
+            # Pulsing red-orange alert while door_open is active.
             pulse = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(frame * 0.25))
-            c: RGB = (int(180 * pulse), 0, int(255 * pulse))
+            c: RGB = (int(255 * pulse), int(40 * pulse), 0)
             return [c] * n
 
-        if mode == "connected":
+        if mode == "COCHLEAR:ON":
+            # Subtle cyan-teal indicator on pixel 0 so alerts remain distinct.
+            colors = [(0, 0, 0)] * n
+            colors[0] = (0, 24, 32)
+            return colors
+
+        if mode == "CONNECTED":
             # Calm green breath when XIAO USB + BLE are both up.
             breath = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(frame * 0.08))
-            dim = 40 if self.state.auto_lock_armed else 0
-            return [(0, int(140 * breath), int(dim * breath))] * n
+            return [(0, int(100 * breath), 0)] * n
 
-        if mode == "serial_only":
+        if mode == "SERIAL:ONLY":
             # Dim amber heartbeat while USB is alive but BLE is disconnected.
             breath = 0.2 + 0.8 * (0.5 + 0.5 * math.sin(frame * 0.12))
-            return [(int(120 * breath), int(65 * breath), 0)] * n
+            return [(int(100 * breath), int(55 * breath), 0)] * n
 
-        # Standby: very dim status dot on pixel 0 if auto_lock_armed, else off.
-        colors = [(0, 0, 0)] * n
-        if self.state.auto_lock_armed:
-            colors[0] = (0, 16, 0)
-        return colors
+        return [(0, 0, 0)] * n
 
     def _push_frame(self, colors: list[RGB]) -> None:
         if self._strip is None:
@@ -194,6 +198,7 @@ class PixelController:
         except Exception as exc:
             self._log(f"[PIXELS ERR] {exc}; falling back to dry-run")
             self._strip = None
+            self.backend = f"dry-run({type(exc).__name__})"
 
     async def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -210,7 +215,7 @@ class PixelController:
             self._frame += 1
 
             self._dirty_event.clear()
-            sleep_for = 0.35 if mode == "standby" else self.config.frame_interval
+            sleep_for = 0.35 if mode in ("STANDBY", "COCHLEAR:ON") else self.config.frame_interval
 
             try:
                 await asyncio.wait_for(self._dirty_event.wait(), timeout=sleep_for)

@@ -1,0 +1,75 @@
+# `pi/` Module Reference
+
+All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a single `BoxState` instance created in `app.py`.
+
+## Module Contracts
+
+### `state.py`
+- `yn(value: bool) -> str`: Formats booleans as `"YES"` / `"NO"`.
+- `FlagSpec(key, label, default=False, ttl_seconds=None)`: Immutable metadata record for each tracked flag.
+- `FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`: Central registry used by `BoxState`, `StateWatchdog`, `FlagRack`, and `VanGoghConsole`.
+- `BoxState`:
+  - `flags: dict[str, bool]` — Canonical state map.
+  - `serial_alive: bool` — Property synced to `flags["serial_alive"]`.
+  - `last_api_source: str | None` — Most recent sanitized `X-VanGogh-Source` header.
+  - `last_heartbeat_mono: float | None`, `last_heartbeat_ts: str | None` — Last XIAO heartbeat timestamps.
+  - `mark_heartbeat(mono_ts, wall_ts=None)` — Sets `serial_alive=True` and updates timestamps.
+  - `apply_flags(patch) -> dict[str, bool]` — Applies boolean updates for known `FLAG_KEYS` and returns changed keys.
+  - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API.
+
+### `pixels.py`
+- `PixelConfig(pin=18, count=8, brightness=64, freq_hz=800_000, dma=10, invert=False, channel=0, frame_interval=0.05, dry_run=False)`
+- `PixelController(state, config=None, on_log=None)`:
+  - `start() -> asyncio.Task[None]` — Initializes `rpi_ws281x` (or falls back to dry-run) and starts the render loop.
+  - `async stop()` — Cancels the task and clears the strip.
+  - `notify_flags_changed(changed=None)` — Wakes the animation loop immediately.
+  - `current_mode: str` — Active indicator mode derived from `BoxState.flags`.
+  - `backend: str` — Active backend status string (`rpi_ws281x(...)` or `dry-run(...)`).
+
+Mode priority (highest to lowest):
+
+| Priority | Condition | Mode | Animation |
+| --- | --- | --- | --- |
+| 1 | `ringing` | `ALERT:RINGING` | Fast amber/red strobe |
+| 2 | `door_open` | `ALERT:DOOR` | Pulsing red-orange |
+| 3 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 |
+| 4 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath |
+| 5 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat |
+| 6 | *(none)* | `STANDBY` | All pixels off |
+
+### `gpio_hall.py`
+- `HallConfig(pin=27, pull_up=True, active_state=None, bounce_time=0.05, dry_run=False)`
+- `HallSensorBridge(app, state, config=None, on_flags_changed=None, on_log=None)`:
+  - `start() -> str` — Attaches `gpiozero.DigitalInputDevice` callbacks (or dry-run) and syncs initial pin state into `door_open`. Returns a status string.
+  - `stop()` — Detaches callbacks and closes the device.
+  - Dispatches state updates to the Textual thread via `app.call_from_thread(...)` when available.
+
+### `serial_xiao.py`
+- `XiaoSerialReader(state, port=DEFAULT_XIAO_PORT, baudrate=115200, reconnect_delay=1.5, on_flags_changed=None, on_log=None)`:
+  - Reads JSON lines from the Seeed XIAO nRF52840 Sense with automatic reconnect.
+  - `type == "status"` sets `ble_connected = (status == "CONNECTED")`.
+  - `type == "notification"` sets `ringing = True` for incoming/missed calls (`category_id in (1, 12)` or `"Incoming Call"` / `"Missed Call"`).
+  - Updates `state.mark_heartbeat(...)` and `state.serial_alive`.
+
+### `api_server.py`
+- `StateApiServer(state, on_flags_changed=None, on_log=None, api_key=None)`:
+  - `async start(host="0.0.0.0", port=8787)`
+  - `async stop()`
+  - Supports `GET /state` and `POST /state` with `X-VanGogh-Key` HMAC auth and sanitized `X-VanGogh-Source` header tracking.
+
+### `watchdog.py`
+- `StateWatchdog`:
+  - `touch(keys, now=None)` — Refreshes monotonic timestamp for transient keys in `FLAG_TTLS`.
+  - `expire_stale(state, now=None) -> dict[str, bool]` — Resets expired transient flags to `False`.
+
+### `widgets/`
+- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`.
+- `AlertFeed(RichLog)` (`feed.py`) — Timestamped, source-tagged event log.
+- Note: the legacy duplicate `widgets/rack.py` has been removed.
+
+### `app.py`
+- `VanGoghConsole(App)`:
+  - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
+  - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.
+  - Routes off-thread logs and XIAO flag updates safely through `call_from_thread(...)`.
+  - Touches watchdog timestamps on active transient flag changes from API, XIAO, and Hall callbacks.
