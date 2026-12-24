@@ -1,184 +1,218 @@
 import asyncio
 from collections.abc import Callable
+import hmac
 import json
+import re
 from typing import Any
 
-from state import ALLOWED_FLAGS, BoxState
+from state import BoxState
 
 OnFlagsChanged = Callable[[dict[str, bool]], None]
 OnApiLog = Callable[[str], None]
 
+_SOURCE_CLEAN_RE = re.compile(r"[^A-Za-z0-9._:-]+")
+_MAX_BODY_BYTES = 16_384
+
+_STATUS_TEXT = {
+    200: "OK",
+    400: "Bad Request",
+    401: "Unauthorized",
+    404: "Not Found",
+    408: "Request Timeout",
+    413: "Payload Too Large",
+    500: "Internal Server Error",
+}
+
+
+def _sanitize_source(raw: str | None, default: str = "shortcut", max_len: int = 16) -> str:
+    if not raw:
+        return default
+    cleaned = _SOURCE_CLEAN_RE.sub("-", raw.strip()).strip("-.")
+    return (cleaned or default)[:max_len]
+
+
+def _snapshot_state(state: BoxState) -> dict[str, Any]:
+    if hasattr(state, "to_dict") and callable(state.to_dict):
+        return state.to_dict()
+    return {
+        key: value
+        for key, value in vars(state).items()
+        if not key.startswith("_") and not callable(value)
+    }
+
 
 class StateApiServer:
+    """Lightweight asyncio HTTP API for reading and updating BoxState."""
+
     def __init__(
         self,
         state: BoxState,
         on_flags_changed: OnFlagsChanged | None = None,
         on_log: OnApiLog | None = None,
         api_key: str | None = None,
-        max_body_bytes: int = 16_384,
     ) -> None:
         self.state = state
         self.on_flags_changed = on_flags_changed
         self.on_log = on_log
         self.api_key = api_key
-        self.max_body_bytes = max_body_bytes
         self._server: asyncio.AbstractServer | None = None
 
     async def start(self, host: str = "0.0.0.0", port: int = 8787) -> None:
-        self._server = await asyncio.start_server(self._handle_client, host=host, port=port)
+        if self._server is not None:
+            return
+        self._server = await asyncio.start_server(
+            self._handle_client,
+            host=host,
+            port=port,
+            reuse_address=True,
+        )
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        server = self._server
+        self._server = None
+        if server is None:
+            return
+        server.close()
+        try:
+            await server.wait_closed()
+        except Exception:
+            pass
 
     def _log(self, message: str) -> None:
-        if self.on_log is not None:
+        if self.on_log is None:
+            return
+        try:
             self.on_log(message)
+        except Exception:
+            pass
 
-    def _authorized(self, headers: dict[str, str]) -> bool:
-        if not self.api_key:
-            return True
-        return headers.get("x-vangogh-key") == self.api_key
+    async def _send_json(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        payload: dict[str, Any],
+    ) -> None:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        reason = _STATUS_TEXT.get(status, "OK")
+        headers = (
+            f"HTTP/1.1 {status} {reason}\r\n"
+            "Content-Type: application/json; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+        ).encode("latin-1")
+        writer.write(headers + body)
+        await writer.drain()
 
     async def _handle_client(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
     ) -> None:
+        peer = writer.get_extra_info("peername")
+        peer_host = peer[0] if isinstance(peer, tuple) and peer else "unknown"
+        method = "?"
+
         try:
-            raw_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
-            request_line = raw_line.decode("utf-8", errors="replace").strip()
+            request_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
             if not request_line:
                 return
 
-            parts = request_line.split(" ")
+            parts = request_line.decode("latin-1", errors="replace").strip().split(" ")
+            if len(parts) < 2:
+                await self._send_json(writer, 400, {"error": "malformed_request_line"})
+                return
+
             method = parts[0].upper()
-            path = (parts[1] if len(parts) > 1 else "/").split("?", 1)[0]
+            path = parts[1].split("?", 1)[0]
 
             headers: dict[str, str] = {}
             while True:
-                line = await asyncio.wait_for(reader.readline(), timeout=5.0)
-                decoded = line.decode("utf-8", errors="replace")
-                if decoded in ("\r\n", "\n", ""):
+                raw_header = await asyncio.wait_for(reader.readline(), timeout=5.0)
+                if raw_header in (b"\r\n", b"\n", b""):
                     break
-                if ":" in decoded:
-                    key, value = decoded.split(":", 1)
-                    headers[key.strip().lower()] = value.strip()
+                line = raw_header.decode("latin-1", errors="replace").strip()
+                if ":" in line:
+                    name, value = line.split(":", 1)
+                    headers[name.strip().lower()] = value.strip()
 
-            if not self._authorized(headers):
-                self._send_json(writer, 401, {"error": "unauthorized"})
-                return
+            source = _sanitize_source(headers.get("x-vangogh-source"), default="shortcut")
 
-            content_length = int(headers.get("content-length", "0") or "0")
-            if content_length < 0 or content_length > self.max_body_bytes:
-                self._send_json(writer, 413, {"error": "payload too large"})
-                return
-
-            body = (
-                await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
-                if content_length > 0
-                else b""
-            )
+            if self.api_key:
+                provided_key = headers.get("x-vangogh-key", "")
+                if not hmac.compare_digest(provided_key, self.api_key):
+                    self._log(f"[API:{source}] 401 {method} {path} from {peer_host}")
+                    await self._send_json(writer, 401, {"error": "unauthorized"})
+                    return
 
             if method == "GET" and path == "/state":
-                self._send_json(writer, 200, {"ok": True, "state": self.state.to_dict()})
+                snapshot = _snapshot_state(self.state)
+                await self._send_json(writer, 200, {"ok": True, "state": snapshot})
                 return
 
             if method == "POST" and path == "/state":
-                payload = self._parse_json_object(body)
-                if payload is None:
-                    self._send_json(writer, 400, {"error": "expected JSON object"})
+                content_length_raw = headers.get("content-length", "0")
+                try:
+                    content_length = int(content_length_raw)
+                except ValueError:
+                    await self._send_json(writer, 400, {"error": "invalid_content_length"})
                     return
 
-                unknown = sorted(k for k in payload if k not in ALLOWED_FLAGS)
-                non_bool = sorted(
-                    k for k, v in payload.items() if k in ALLOWED_FLAGS and not isinstance(v, bool)
+                if content_length < 0 or content_length > _MAX_BODY_BYTES:
+                    await self._send_json(writer, 413, {"error": "payload_too_large"})
+                    return
+
+                body = (
+                    await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
+                    if content_length
+                    else b"{}"
                 )
-                if unknown or non_bool:
-                    self._send_json(
-                        writer,
-                        400,
-                        {
-                            "error": "invalid flags",
-                            "unknown_flags": unknown,
-                            "non_boolean_flags": non_bool,
-                        },
-                    )
+                try:
+                    payload = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    await self._send_json(writer, 400, {"error": "invalid_json"})
                     return
 
-                changed = self.state.apply_flags(payload)
-                if changed:
-                    summary = ", ".join(f"{k}={'YES' if v else 'NO'}" for k, v in changed.items())
-                    self._log(f"[API] {summary}")
-                    if self.on_flags_changed is not None:
-                        self.on_flags_changed(changed)
+                if not isinstance(payload, dict):
+                    await self._send_json(writer, 400, {"error": "json_object_required"})
+                    return
 
-                self._send_json(
+                # Header-only source tracking: drop "source" from JSON if present.
+                flag_patch: dict[str, Any] = {k: v for k, v in payload.items() if k != "source"}
+
+                changed = self.state.apply_flags(flag_patch)
+                summary = (
+                    ", ".join(f"{k}={'YES' if v else 'NO'}" for k, v in changed.items())
+                    or "no-op"
+                )
+                self._log(f"[API:{source}] POST /state -> {summary}")
+
+                if changed and self.on_flags_changed is not None:
+                    self.on_flags_changed(changed)
+
+                snapshot = _snapshot_state(self.state)
+                await self._send_json(
                     writer,
                     200,
-                    {"ok": True, "changed": changed, "state": self.state.to_dict()},
+                    {"ok": True, "source": source, "changed": changed, "state": snapshot},
                 )
                 return
 
-            self._send_json(writer, 404, {"error": "not found"})
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-            self._send_json(writer, 400, {"error": str(exc)})
+            await self._send_json(writer, 404, {"error": "not_found"})
+
+        except asyncio.IncompleteReadError:
+            await self._send_json(writer, 400, {"error": "incomplete_body"})
         except asyncio.TimeoutError:
-            self._send_json(writer, 408, {"error": "request timeout"})
+            await self._send_json(writer, 408, {"error": "request_timeout"})
         except Exception as exc:
-            self._log(f"[API ERR] {exc}")
-            self._send_json(writer, 500, {"error": "internal error"})
+            self._log(f"[API ERR] {method} {peer_host}: {exc}")
+            try:
+                await self._send_json(writer, 500, {"error": "internal_error"})
+            except Exception:
+                pass
         finally:
             writer.close()
             try:
                 await writer.wait_closed()
             except Exception:
                 pass
-
-    @staticmethod
-    def _parse_json_object(body: bytes) -> dict[str, Any] | None:
-        if not body:
-            return {}
-        parsed = json.loads(body.decode("utf-8"))
-        return parsed if isinstance(parsed, dict) else None
-
-    @staticmethod
-    def _send_json(
-        writer: asyncio.StreamWriter, status_code: int, payload: dict[str, Any]
-    ) -> None:
-        reason = {
-            200: "OK",
-            400: "Bad Request",
-            401: "Unauthorized",
-            404: "Not Found",
-            408: "Request Timeout",
-            413: "Payload Too Large",
-            500: "Internal Server Error",
-        }.get(status_code, "OK")
-        body = json.dumps(payload).encode("utf-8")
-        header = (
-            f"HTTP/1.1 {status_code} {reason}\r\n"
-            "Content-Type: application/json\r\n"
-            f"Content-Length: {len(body)}\r\n"
-            "Connection: close\r\n\r\n"
-        ).encode("utf-8")
-        writer.write(header + body)
-
-
-async def start_state_server(
-    host: str,
-    port: int,
-    state: BoxState,
-    on_flags_changed: OnFlagsChanged | None = None,
-    on_log: OnApiLog | None = None,
-    api_key: str | None = None,
-) -> StateApiServer:
-    server = StateApiServer(
-        state=state,
-        on_flags_changed=on_flags_changed,
-        on_log=on_log,
-        api_key=api_key,
-    )
-    await server.start(host=host, port=port)
-    return server
