@@ -32,8 +32,9 @@ class FlagRack(DataTable):
 
     def on_mount(self) -> None:
         self.cursor_type = "none"
-        _flag_col, state_col, _ttl_col = self.add_columns("FLAG", "STATE", "TTL")
-        self._state_col_key = state_col
+        self.add_column("FLAG", width=12)
+        self._state_col_key = self.add_column("STATE", width=11)
+        self.add_column("TTL", width=7)
         for spec in FLAG_SPECS:
             ttl_label = f"{int(spec.ttl_seconds)}s" if spec.ttl_seconds else "latch"
             initial_state = Text("NO", style="red" if spec.key in _HEALTH_KEYS else "dim")

@@ -8,6 +8,7 @@ import json
 
 HEARTBEAT_INTERVAL = 30.0
 POLL_TIMEOUT = 0.5
+ADV_INTERVAL = 0.2
 
 WATCHED_APPS = [
     "com.microsoft.Office.Outlook",
@@ -129,10 +130,16 @@ class NotificationService:
     def _emit(self, payload):
         msg = payload.get("message")
         if isinstance(msg, dict):
-            for k in ("title", "subtitle"):
+            for k in ("title", "subtitle", "detail"):
                 if isinstance(msg.get(k), str):
                     msg[k] = msg[k].replace("\r", " ").replace("\n", " ")
         print(json.dumps(payload))
+
+    def _stop_advertising(self):
+        try:
+            self.radio.stop_advertising()
+        except Exception:
+            pass
 
     def _cache_notification(self, notification):
         alert_id = notification.id
@@ -170,9 +177,6 @@ class NotificationService:
         removed = []
         counts = _empty_counts()
         ringing = False
-
-        if ans is None:
-            return removed, ringing, counts
 
         active_map = ans.active_notifications
         current_ids = set(active_map.keys())
@@ -227,15 +231,18 @@ class NotificationService:
 
     def get_connection(self):
         if self.radio.connected:
+            self._stop_advertising()
             return
         self._seen_alerts.clear()
+        self._stop_advertising()
         advertisement = SolicitServicesAdvertisement()
         advertisement.solicited_services.append(ancs.AppleNotificationCenterService)
-        self.radio.start_advertising(advertisement)
+        self.radio.start_advertising(advertisement, interval=ADV_INTERVAL)
         self.heartbeat(False, _empty_counts(), force=True)
         while not self.radio.connected:
             self.heartbeat(False, _empty_counts())
             time.sleep(1)
+        self._stop_advertising()
 
     def run_alerts(self):
         self._seen_alerts.clear()
@@ -245,6 +252,8 @@ class NotificationService:
             for connection in self.radio.connections:
                 if not connection.paired:
                     connection.pair()
+                if ancs.AppleNotificationCenterService not in connection:
+                    continue
                 ans = connection[ancs.AppleNotificationCenterService]
                 active_ans = ans
 
@@ -252,6 +261,10 @@ class NotificationService:
                 for notification in ans.wait_for_new_notifications(timeout=POLL_TIMEOUT):
                     entry = self._cache_notification(notification)
                     self.emit_notification_entry(entry, event_id="added")
+
+            if active_ans is None:
+                time.sleep(0.1)
+                continue
 
             removed, ringing, counts = self._sync_active_alerts(active_ans)
             for entry in removed:
@@ -270,8 +283,17 @@ class NotificationService:
             try:
                 self.get_connection()
                 self.run_alerts()
-            except Exception:
+            except Exception as exc:
                 failures += 1
+                self._stop_advertising()
+                onboard_light.is_disconnected()
+                self._emit({
+                    "type": "status",
+                    "message": {
+                        "status": "ERROR",
+                        "detail": "{}: {}".format(type(exc).__name__, exc),
+                    },
+                })
                 time.sleep(1)
                 continue
 

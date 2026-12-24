@@ -8,13 +8,18 @@ CircuitPython firmware for the Seeed XIAO nRF52840 Sense acting as the BLE ANCS 
 
 ## Behavior
 
-- **BLE ANCS**: Advertises with `SolicitServicesAdvertisement` for `AppleNotificationCenterService` and pairs automatically once connected.
+- **BLE ANCS & Clean Reconnect**:
+  - Advertises with `SolicitServicesAdvertisement` for `AppleNotificationCenterService` (`interval=0.2`).
+  - Explicitly calls `_stop_advertising()` before starting advertising, after connecting, and on errors so `adafruit_ble` never wedges on `Already advertising`.
+  - Checks `ancs.AppleNotificationCenterService in connection` before indexing to avoid transient `KeyError` loops during pairing.
+  - Emits `{"type": "status", "message": {"status": "ERROR", "detail": "<exc>"}}` on unexpected exceptions so errors surface in the Pi's `AlertFeed` instead of failing silently.
 - **Onboard LEDs (`OnboardLight`)**:
   - `D0`: Running indicator (`True` while active, `False` on error).
-  - `D1` + RGB: Green when BLE connected, red when disconnected, blue on unhandled exit.
+  - `D1` + RGB (active-low): Green when BLE connected, red when disconnected, blue on unhandled exit.
 - **Real-time Phone Calls & Alert Clearing**:
   - Polls `ans.wait_for_new_notifications(timeout=0.5)` so incoming BLE notifications arrive immediately without blocking on a 30-second sleep.
   - Caches seen active notifications by `alert_id` in RAM (`_seen_alerts`) so repeated polls avoid redundant BLE attribute reads.
+  - Skips syncing/heartbeat overrides if `active_ans` is momentarily `None` so counts never flicker to zero during reconnect transitions.
   - When a notification disappears from `ans.active_notifications` (dismissed/read on the phone), emits a `type: "notification"` JSON line with `"event_id": "removed"` and forces an immediate `heartbeat` snapshot so the Pi clears/updates counts right away.
   - Forces an immediate `heartbeat` snapshot whenever `ringing` (`category_id == 1`) starts/stops or any tracked count changes (zero spam for unchanged sitting alerts).
 - **30-Second Heartbeat Snapshot**:

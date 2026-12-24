@@ -84,7 +84,7 @@ Mode priority (highest to lowest):
 
 ### `widgets/`
 - `CountBar(Horizontal)` (`counts.py`) — Large-numeral horizontal bar mounted directly below `#banner`, showing one tile per key in `NOTIFICATION_KEYS` (`TEXT`, `MISSED`, `VOICEMAIL`, `MAIL`, `OUTLOOK`, `TEAMS`). Each tile pairs a centered, **bold** Textual `Digits` counter on top with a horizontally centered source `Label` underneath; tiles dim when `0` and light up with their matching category color when `> 0`.
-- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG`, `STATE`, and `TTL` rows for `FLAG_SPECS` using stored `_state_col_key`. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
+- `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG` (`width=12`), `STATE` (`width=11`), and `TTL` (`width=7`) rows for `FLAG_SPECS` using explicit column widths and stored `_state_col_key` so `YES (N)` counts never clip. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
   - `NO` (non-health): dim gray
   - `RINGING`: bold red
   - `COFFEE`: bold orange (`#ff8c00`)
