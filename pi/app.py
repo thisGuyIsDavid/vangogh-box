@@ -62,6 +62,11 @@ class VanGoghConsole(App):
         border: tall #ff8c00;
         color: #fff7ed;
     }
+    #banner.mode-meeting {
+        background: #3b0764;
+        border: tall #a855f7;
+        color: #faf5ff;
+    }
     #banner.mode-cochlear {
         background: #083344;
         border: tall #22d3ee;
@@ -320,6 +325,7 @@ class VanGoghConsole(App):
         mode_classes = {
             "ALERT:RINGING": "mode-ringing",
             "ALERT:COFFEE": "mode-coffee",
+            "IN:MEETING": "mode-meeting",
             "COCHLEAR:ON": "mode-cochlear",
             "CONNECTED": "mode-connected",
             "SERIAL:ONLY": "mode-serial",

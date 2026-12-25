@@ -11,8 +11,9 @@ CircuitPython firmware for the Seeed XIAO nRF52840 Sense acting as the BLE ANCS 
 - **BLE ANCS & Clean Reconnect**:
   - Advertises with `SolicitServicesAdvertisement` for `AppleNotificationCenterService` (`interval=0.2`).
   - Explicitly calls `_stop_advertising()` before starting advertising, after connecting, and on errors so `adafruit_ble` never wedges on `Already advertising`.
+  - Calls `_disconnect_all()` on `ConnectionError` (including CircuitPython 10's `AUTO_RELOAD has been disconnected` error) and clears `_seen_alerts`, returning cleanly to advertising instead of holding stale `BLEConnection` handles.
   - Checks `ancs.AppleNotificationCenterService in connection` before indexing to avoid transient `KeyError` loops during pairing.
-  - Emits `{"type": "status", "message": {"status": "ERROR", "detail": "<exc>"}}` on unexpected exceptions so errors surface in the Pi's `AlertFeed` instead of failing silently.
+  - Emits `{"type": "status", "message": {"status": "DISCONNECTED"}}` on `ConnectionError`, and `{"type": "status", "message": {"status": "ERROR", "detail": "<exc>"}}` on other unexpected exceptions so issues surface cleanly in the Pi's `AlertFeed`.
 - **Onboard LEDs (`OnboardLight`)**:
   - `D0`: Running indicator (`True` while active, `False` on error).
   - `D1` + RGB (active-low): Green when BLE connected, red when disconnected, blue on unhandled exit.

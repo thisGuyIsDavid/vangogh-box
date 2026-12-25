@@ -25,6 +25,7 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | --- | --- | --- | --- | --- |
 | `ringing` | `RINGING` | `False` | `30s` (transient) | XIAO ANCS incoming call events, HTTP API |
 | `coffee` | `COFFEE` | `False` | `120s` (transient) | GPIO 27 Hall sensor (coffee coaster), HTTP API |
+| `in_meeting` | `MEETING` | `False` | Latch (no TTL) | HTTP API (iOS/iPadOS Shortcut / Focus), planned Pi button |
 | `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API |
 | `unread_text` | `TEXT` | `False` | Latch (no TTL) | XIAO ANCS SMS/iMessage events, HTTP API |
 | `missed_call` | `MISSED` | `False` | Latch (no TTL) | XIAO ANCS missed call events, HTTP API |
@@ -114,6 +115,7 @@ Full-screen sizing in `bin/dev-tmux.sh`:
 
 - `.gitignore` excludes `__pycache__/`, `*.pyc`, `.venv`, and `.idea` so Python bytecode generated under `sudo` isn't tracked by Git.
 - If bytecode was previously committed on the Pi, run `sudo rm -rf pi/__pycache__ pi/widgets/__pycache__` and `git rm -r --cached pi/__pycache__ pi/widgets/__pycache__`.
+- Avoid needlessly modifying `bin/dev-tmux.sh`; whenever it is edited, verify its executable bit stays `100755` on disk and in Git (`git ls-files -s bin/dev-tmux.sh`).
 
 ## Firewall Hardening (`ufw`)
 
@@ -130,6 +132,18 @@ sudo ufw allow ssh
 sudo ufw enable
 sudo ufw status verbose
 ```
+
+## Hardware & Power Wiring
+
+- **Power supply**: Single Anker supply rated for Raspberry Pi 4 powers the Pi, the Roger base, and a USB-to-barrel 5V adapter feeding the NeoPixel strip and Hall-effect sensor.
+- **Common ground**: The Seeed XIAO nRF52840 Sense, Raspberry Pi, NeoPixel strip, Hall sensor, all 6 relays (hobby boards), and keypad extension share a common ground.
+- **Relays (6 total, hobby boards with onboard protection—no bare coils)**:
+  - **2-relay board**: Controlled by the Seeed XIAO nRF52840 Sense.
+  - **4-relay board**: Controlled by the Adafruit keypad extension.
+  - The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+- **Audio & USB path**: Computer → USB hub → USB-to-3.5mm adapter → 3.5mm splitter → Roger base audio-in. The Adafruit keypad connects to the computer through the same USB hub.
+- **Pi GPIO**: NeoPixels on GPIO 18 (8 LEDs); Hall-effect sensor on GPIO 27 (pull-up, custom magnetic coffee coaster). A physical push button wired to a spare Pi GPIO pin is planned to toggle `in_meeting`.
+- **Enclosure**: Custom handcrafted, ventilated wood box (RF-transparent for BLE; keep the XIAO antenna clear of metal brackets or relay boards).
 
 ## Open Deployment & Verification Tasks
 

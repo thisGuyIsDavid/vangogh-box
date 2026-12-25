@@ -141,6 +141,16 @@ class NotificationService:
         except Exception:
             pass
 
+    def _disconnect_all(self):
+        try:
+            for conn in list(self.radio.connections):
+                try:
+                    conn.disconnect()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     def _cache_notification(self, notification):
         alert_id = notification.id
         cat_id = notification.category_id
@@ -290,8 +300,22 @@ class NotificationService:
             try:
                 self.get_connection()
                 self.run_alerts()
+            except ConnectionError:
+                # Normal BLE drop or invalidated handle (e.g., CircuitPython AUTO_RELOAD).
+                self._seen_alerts.clear()
+                self._disconnect_all()
+                self._stop_advertising()
+                onboard_light.is_disconnected()
+                self._emit({
+                    "type": "status",
+                    "message": {"status": "DISCONNECTED"},
+                })
+                time.sleep(0.5)
+                continue
             except Exception as exc:
                 failures += 1
+                self._seen_alerts.clear()
+                self._disconnect_all()
                 self._stop_advertising()
                 onboard_light.is_disconnected()
                 self._emit({

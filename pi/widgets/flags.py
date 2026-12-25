@@ -10,6 +10,7 @@ _HEALTH_KEYS = frozenset({"serial_alive", "ble_connected"})
 _ACTIVE_STYLES: dict[str, str] = {
     "ringing": "bold bright_red",
     "coffee": "bold #ff8c00",
+    "in_meeting": "bold #c084fc",
     "cochlear": "bold bright_cyan",
     "unread_text": "bold bright_cyan",
     "missed_call": "bold bright_yellow",

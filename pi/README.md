@@ -41,10 +41,11 @@ Mode priority (highest to lowest):
 | --- | --- | --- | --- | --- |
 | 1 | `ringing` | `ALERT:RINGING` | Fast amber/red strobe | `mode-ringing` |
 | 2 | `coffee` | `ALERT:COFFEE` | Pulsing orange | `mode-coffee` |
-| 3 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 | `mode-cochlear` |
-| 4 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath | `mode-connected` |
-| 5 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat | `mode-serial` |
-| 6 | *(none)* | `STANDBY` | All pixels off | `mode-standby` |
+| 3 | `in_meeting` | `IN:MEETING` | Steady soft violet | `mode-meeting` |
+| 4 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 | `mode-cochlear` |
+| 5 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath | `mode-connected` |
+| 6 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat | `mode-serial` |
+| 7 | *(none)* | `STANDBY` | All pixels off | `mode-standby` |
 
 ### `gpio_hall.py`
 - `HallConfig(pin=27, pull_up=True, active_state=None, bounce_time=0.05, dry_run=False)`
@@ -92,6 +93,7 @@ Mode priority (highest to lowest):
   - `NO` (non-health): dim gray
   - `RINGING`: bold red
   - `COFFEE`: bold orange (`#ff8c00`)
+  - `MEETING`: bold purple (`#c084fc`)
   - `COCHLEAR`: bold cyan
   - `TEXT`, `MAIL`, `OUTLOOK`: bright cyan/blue
   - `MISSED`, `VOICEMAIL`: bold yellow/amber
@@ -103,7 +105,7 @@ Mode priority (highest to lowest):
 ### `app.py`
 - `VanGoghConsole(App)`:
   - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
-  - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode` and displays non-notification flags (`RINGING`, `COFFEE`, `COCHLEAR`, `XIAO`, `BLE`) so the banner stays compact alongside `CountBar`.
+  - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-meeting`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode` and displays non-notification flags (`RINGING`, `COFFEE`, `MEETING`, `COCHLEAR`, `XIAO`, `BLE`) so the banner stays compact alongside `CountBar`.
   - `#flags` pane width is `38` so `YES (N)` counts never clip.
   - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread notification flags and counts).
   - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.

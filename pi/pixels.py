@@ -144,11 +144,13 @@ class PixelController:
 
     def _select_mode(self) -> str:
         flags = self.state.flags
-        # Priority: ringing > coffee > cochlear > connected > serial_only > standby.
+        # Priority: ringing > coffee > in_meeting > cochlear > connected > serial_only > standby.
         if flags.get("ringing", False):
             return "ALERT:RINGING"
         if flags.get("coffee", False):
             return "ALERT:COFFEE"
+        if flags.get("in_meeting", False):
+            return "IN:MEETING"
         if flags.get("cochlear", False):
             return "COCHLEAR:ON"
         if flags.get("ble_connected", False) and flags.get("serial_alive", False):
@@ -171,6 +173,10 @@ class PixelController:
             pulse = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(frame * 0.25))
             c: RGB = (int(255 * pulse), int(95 * pulse), 0)
             return [c] * n
+
+        if mode == "IN:MEETING":
+            # Steady soft violet while actively in a meeting (non-distracting on camera).
+            return [(72, 0, 120)] * n
 
         if mode == "COCHLEAR:ON":
             # Subtle cyan-teal indicator on pixel 0 so alerts remain distinct.
@@ -215,7 +221,11 @@ class PixelController:
             self._frame += 1
 
             self._dirty_event.clear()
-            sleep_for = 0.35 if mode in ("STANDBY", "COCHLEAR:ON") else self.config.frame_interval
+            sleep_for = (
+                0.35
+                if mode in ("STANDBY", "COCHLEAR:ON", "IN:MEETING")
+                else self.config.frame_interval
+            )
 
             try:
                 await asyncio.wait_for(self._dirty_event.wait(), timeout=sleep_for)
