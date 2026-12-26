@@ -8,6 +8,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 
 - `pi/state.py` — Single source of truth for flags (`FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`), `NOTIFICATION_KEYS`, `yn()` formatting helper, and the `BoxState` dataclass (including `serial_alive` property sync, `mark_heartbeat()`, and `notification_counts`).
 - `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
+- `pi/daemon.py` — `VanGoghDaemon` headless `asyncio` entrypoint (no Textual/TTY required) running the exact same subsystems, GPIO bridges, ANCS backend, watchdog/reminders, and HTTP/SSE web dashboard for `systemd`.
 - `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the read-only live web display (`GET /`, `GET /events` SSE, `GET /state`) and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
 - `pi/web/index.html` — Single self-contained, zero-dependency, read-only web dashboard for iPad/phone/browser viewing over Tailscale (mirrors `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated NeoPixel strip).
 - `pi/ancs_common.py` — Shared ANCS notification classifier (`classify_notification`), removal detector (`is_removal_event`), and `BoxState` update helper (`apply_ancs_notification`) reused by both ANCS backends.
@@ -23,7 +24,8 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
 - `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), `ReminderBox` (`reminder.py`, standalone reminder panel above `FlagRack` in the left column), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
-- `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
+- `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh` (automatically stops `vangogh-box.service` first).
+- `bin/vangogh-box.service` — Ready-to-install `systemd` unit running headless `pi/daemon.py` on boot with automatic restart.
 
 See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, UI color coding, and NeoPixel mode priority.
 
@@ -200,8 +202,25 @@ sudo ufw status verbose
 ## Open Deployment & Verification Tasks
 
 - End-to-end test: `POST /state` with `X-VanGogh-Key` and `X-VanGogh-Source` for `cochlear`, plus live XIAO ANCS/status serial events (incoming call, missed call, voicemail, unread text, Apple Mail, Outlook, Teams).
+- `bin/dev-tmux.sh` automatically stops `vangogh-box.service` before starting the Textual TUI (`app.py`).
+- Install headless auto-start on the Pi:
+  ```bash
+  sudo cp bin/vangogh-box.service /etc/systemd/system/vangogh-box.service
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now vangogh-box.service
+  ```
+- Day-to-day commands:
+  ```bash
+  # Update headless service after git pull
+  sudo systemctl restart vangogh-box
+  # Tail headless logs
+  sudo journalctl -u vangogh-box -f
+  # Switch to Textual TUI for debugging (stops vangogh-box.service automatically)
+  ./bin/dev-tmux.sh start
+  # Return to headless after debugging
+  ./bin/dev-tmux.sh stop && sudo systemctl start vangogh-box
+  ```
 - ~~Harden network with `ufw` (restrict port `8787` to `tailscale0`).~~ *(Done)*
-- Transition from `bin/dev-tmux.sh` to a `systemd` unit running on `tty1`.
 
 ## Documentation Policy
 

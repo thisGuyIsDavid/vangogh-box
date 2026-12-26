@@ -166,3 +166,11 @@ Mode priority (highest to lowest):
   - Handles `SIGINT`/`SIGTERM` by awaiting `_shutdown()` and calling `self.exit()`.
   - Routes off-thread logs and XIAO flag updates safely through `call_from_thread(...)`.
   - Touches watchdog timestamps on active transient flag changes from API, XIAO, and Hall callbacks.
+
+### `daemon.py`
+- `VanGoghDaemon`:
+  - Headless pure-`asyncio` entrypoint (no Textual or TTY required) designed for `bin/vangogh-box.service`.
+  - Reuses the exact same subsystems and env vars as `app.py` (`VANGOGH_ANCS_BACKEND`, `VANGOGH_BLE_*`, `VANGOGH_PIXEL_*`, `VANGOGH_HALL_*`, `VANGOGH_MEETING_*`, `VANGOGH_ROGER_*`, `VANGOGH_LOCK_*`, `VANGOGH_API_*`).
+  - Exposes `call_from_thread(fn, *args, **kwargs)` backed by `loop.call_soon_threadsafe(...)` so `gpiozero` bridges work unmodified.
+  - Logs structured lines to `stdout` (`journald`) and broadcasts every log and state change over SSE to the iPad mini dashboard.
+  - Handles `SIGINT`/`SIGTERM` and GPIO 22 `2.0s` hold-to-shutdown (`systemctl poweroff`).
