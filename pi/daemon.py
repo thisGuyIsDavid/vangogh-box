@@ -1,4 +1,4 @@
-"""Headless asyncio daemon entrypoint for Van Gogh Box (no Textual required)."""
+"""Headless asyncio daemon entrypoint for VanGogh Box (no Textual required)."""
 
 import asyncio
 from datetime import datetime

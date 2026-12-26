@@ -20,7 +20,7 @@ class RelayConfig:
 
 
 class RelayBridge:
-    """Drives Relay 1 (Roger base power) from 'cochlear' and Relay 2 from 'aux_relay'."""
+    """Drives Relay 1 (Roger base power) from 'roger' and Relay 2 from 'aux_relay'."""
 
     def __init__(
         self,
@@ -65,7 +65,7 @@ class RelayBridge:
             self._roger = OutputDevice(
                 self.config.roger_pin,
                 active_high=self.config.active_high,
-                initial_value=bool(self.state.flags.get("cochlear", False)),
+                initial_value=bool(self.state.flags.get("roger", False)),
             )
             parts.append(f"roger=GPIO {self.config.roger_pin}")
         except Exception as exc:
@@ -87,13 +87,13 @@ class RelayBridge:
 
         self.status = f"gpiozero({', '.join(parts)}, {polarity})"
         self._log(f"Ready ({', '.join(parts)}, {polarity})")
-        self._last_roger = bool(self.state.flags.get("cochlear", False))
+        self._last_roger = bool(self.state.flags.get("roger", False))
         self._last_aux = bool(self.state.flags.get("aux_relay", False))
         return self.status
 
     def sync_state(self) -> None:
         """Apply current BoxState flags to both relay channels when changed."""
-        roger_on = bool(self.state.flags.get("cochlear", False))
+        roger_on = bool(self.state.flags.get("roger", False))
         if roger_on != self._last_roger:
             self._last_roger = roger_on
             if self._roger is not None:

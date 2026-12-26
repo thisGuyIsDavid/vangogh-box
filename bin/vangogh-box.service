@@ -1,5 +1,5 @@
 [Unit]
-Description=Van Gogh Box Headless Console & Web Dashboard
+Description=VanGogh Box Headless Console & Web Dashboard
 After=network-online.target bluetooth.service tailscaled.service
 Wants=network-online.target bluetooth.service
 

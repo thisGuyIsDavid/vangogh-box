@@ -1,4 +1,4 @@
-# Van Gogh Box
+# VanGogh Box
 
 Raspberry Pi–based alert and device-state console that tracks real-world household and personal signals (incoming/missed phone calls, unread texts, voicemails, emails, Teams messages, coffee coaster Hall sensor, cochlear implant status, and XIAO serial/BLE health), drives a physical NeoPixel indicator strip, and renders a color-coded, headless-friendly Textual TUI (`VanGoghConsole`).
 
@@ -18,7 +18,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
 - `pi/gpio_meeting.py` — `MeetingButtonBridge` and `MeetingButtonConfig` toggling `in_meeting` on the UI thread from a pull-up push button on GPIO 4.
 - `pi/gpio_controls.py` — `ControlsBridge` and `ControlsConfig` driving the app-running LED output on GPIO 17 and a hold-to-shutdown push button on GPIO 22 (`systemctl poweroff`).
-- `pi/gpio_relays.py` — `RelayBridge` and `RelayConfig` driving the 2-relay hobby board (active-low default on pull-up GPIOs 5 and 6): Relay 1 (`roger_pin=5`) mirrors `cochlear` for Roger base power, Relay 2 (`aux_pin=6`) mirrors `aux_relay`.
+- `pi/gpio_relays.py` — `RelayBridge` and `RelayConfig` driving the 2-relay hobby board (active-low default on pull-up GPIOs 5 and 6): Relay 1 (`roger_pin=5`) mirrors `roger` for Roger base power, Relay 2 (`aux_pin=6`) mirrors `aux_relay`.
 - `pi/gpio_keypad.py` — `KeypadBridge` and `KeypadConfig` sending a momentary active-high pulse on GPIO 13 (via a PC817 DIP-4 optocoupler) to trigger the keypad `lock` command; GPIO 12 is reserved as a spare digital I/O communicator pin.
 - `pi/reminders.py` — `ReminderScheduler` and `ReminderSpec` driving recurring monotonic desk reminders (default: `posture` every `30m`, active `7:00 AM–5:00 PM` local time) into the transient `reminder` flag and `active_reminder` message.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
@@ -37,7 +37,8 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | `coffee` | `COFFEE` | `False` | `120s` (transient) | GPIO 27 Hall sensor (coffee coaster), HTTP API |
 | `reminder` | `REMINDER` | `False` | `60s` (transient) | `ReminderScheduler` (`posture` every 30m, 7 AM–5 PM), HTTP API |
 | `in_meeting` | `MEETING` | `False` | Latch (no TTL) | GPIO 4 push button (toggle), HTTP API (iOS/iPadOS Shortcut / Focus) |
-| `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API (also drives Roger base relay on GPIO 5) |
+| `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API (proximity/presence indicator: ON = near phone, OFF = nighttime/away; independent of Relay 1) |
+| `roger` | `ROGER` | `False` | Latch (no TTL) | HTTP API (drives Roger base power relay on GPIO 5) |
 | `aux_relay` | `RELAY2` | `False` | Latch (no TTL) | HTTP API (drives second relay on GPIO 6) |
 | `unread_text` | `TEXT` | `False` | Latch (no TTL) | XIAO ANCS SMS/iMessage events, HTTP API |
 | `missed_call` | `MISSED` | `False` | Latch (no TTL) | XIAO ANCS missed call events, HTTP API |
@@ -97,7 +98,7 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_SHUTDOWN_PIN` | `22` | BCM GPIO pin for hold-to-shutdown button |
 | `VANGOGH_SHUTDOWN_HOLD_SEC` | `2.0` | Seconds to hold shutdown button before `systemctl poweroff` |
 | `VANGOGH_DISABLE_CONTROLS` | `false` | Set `1`/`true`/`yes`/`on` to force running LED & shutdown button dry-run |
-| `VANGOGH_ROGER_RELAY_PIN` | `5` | BCM GPIO pin for Relay 1 (Roger base power, follows `cochlear`) |
+| `VANGOGH_ROGER_RELAY_PIN` | `5` | BCM GPIO pin for Relay 1 (Roger base power, follows `roger`) |
 | `VANGOGH_AUX_RELAY_PIN` | `6` | BCM GPIO pin for Relay 2 (follows `aux_relay`) |
 | `VANGOGH_RELAY_ACTIVE_HIGH` | `false` | Set `1`/`true`/`yes`/`on` if 2-relay jumper is set to active-high |
 | `VANGOGH_DISABLE_RELAYS` | `false` | Set `1`/`true`/`yes`/`on` to force 2-relay dry-run |
@@ -171,7 +172,7 @@ sudo ufw status verbose
 - **Power supply**: Single Anker supply rated for Raspberry Pi 4 powers the Pi, the Roger base, and a USB-to-barrel 5V adapter feeding the NeoPixel strip and Hall-effect sensor.
 - **Common ground**: The Seeed XIAO nRF52840 Sense, Raspberry Pi, NeoPixel strip, Hall sensor, all 6 relays (hobby boards), and keypad extension share a common ground.
 - **Relays & optocouplers**:
-  - **2-relay hobby board (3.3V module, Pi-controlled, active-low jumper, pinout `GND - IN1 - IN2 - 3.3V`)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `cochlear`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+  - **2-relay hobby board (3.3V module, Pi-controlled, active-low jumper, pinout `GND - IN1 - IN2 - 3.3V`)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `roger`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
   - **Keypad switching (PC817 optocoupler)**: Replaced the former 4-relay board for keypad communication (isolated connect-to-ground closure).
 - **Audio & USB path**: Computer → USB hub → USB-to-3.5mm adapter → 3.5mm splitter → Roger base audio-in. The Adafruit keypad connects to the computer through the same USB hub.
 - **Pi GPIO**:
@@ -181,7 +182,7 @@ sudo ufw status verbose
   - **GPIO 17**: Application-running status LED (HIGH while `VanGoghConsole` is running, LOW on clean shutdown; wire with a 220Ω–330Ω resistor to GND).
   - **3.3V rail**: Hardwired device-powered LED (3.3V → resistor → LED → GND; no software control).
   - **GPIO 22**: Full Raspberry Pi shutdown button (internal pull-up; wire button **GPIO 22 ↔ GND**; hold `2.0s` to avoid accidental taps and trigger `systemctl poweroff`). Optional: `dtoverlay=gpio-shutdown,gpio_pin=22` can be used instead if shutdown should work even when the app isn't running.
-  - **GPIO 5**: Relay 1 (active-low, pull-up at boot) — Roger base power (mirrors `cochlear`).
+  - **GPIO 5**: Relay 1 (active-low, pull-up at boot) — Roger base power (mirrors `roger`).
   - **GPIO 6**: Relay 2 (active-low, pull-up at boot) — auxiliary relay (mirrors `aux_relay`).
   - **GPIO 13**: Keypad `lock` output (default pull-down at boot) driving a **PC817** DIP-4 optocoupler (`Pin 1` ← GPIO 13 via `330Ω`, `Pin 2` ← Pi GND; `Pin 4` → keypad `LOCK` input, `Pin 3` → keypad `GND`; momentary `0.15s` active-high pulse via `POST /action/lock`; keep as plain digital I/O).
   - **GPIO 12**: Reserved spare keypad communicator pin (keep as plain digital I/O since hardware `PWM0` is used on `GPIO 18` for NeoPixels).

@@ -13,6 +13,7 @@ _ACTIVE_STYLES: dict[str, str] = {
     "reminder": "bold #38bdf8",
     "in_meeting": "bold #c084fc",
     "cochlear": "bold bright_cyan",
+    "roger": "bold bright_white",
     "aux_relay": "bold bright_white",
     "unread_text": "bold bright_cyan",
     "missed_call": "bold bright_yellow",

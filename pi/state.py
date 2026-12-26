@@ -1,4 +1,4 @@
-"""Single source of truth for Van Gogh Box state flags and heartbeat tracking."""
+"""Single source of truth for VanGogh Box state flags and heartbeat tracking."""
 
 from dataclasses import dataclass, field
 
@@ -24,6 +24,7 @@ FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("reminder", "REMINDER", default=False, ttl_seconds=60.0),
     FlagSpec("in_meeting", "MEETING", default=False, ttl_seconds=None),
     FlagSpec("cochlear", "COCHLEAR", default=False, ttl_seconds=None),
+    FlagSpec("roger", "ROGER", default=False, ttl_seconds=None),
     FlagSpec("aux_relay", "RELAY2", default=False, ttl_seconds=None),
     FlagSpec("unread_text", "TEXT", default=False, ttl_seconds=None),
     FlagSpec("missed_call", "MISSED", default=False, ttl_seconds=None),

@@ -1,4 +1,4 @@
-"""Recurring monotonic desk reminder scheduler for Van Gogh Box."""
+"""Recurring monotonic desk reminder scheduler for VanGogh Box."""
 
 from dataclasses import dataclass
 from datetime import datetime

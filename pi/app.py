@@ -1,4 +1,4 @@
-"""Textual TUI console entrypoint for Van Gogh Box."""
+"""Textual TUI console entrypoint for VanGogh Box."""
 
 import asyncio
 import os

@@ -72,7 +72,7 @@ Mode priority (highest to lowest):
 - `RelayConfig(roger_pin=5, aux_pin=6, active_high=False, dry_run=False)`
 - `RelayBridge(state, config=None, on_log=None)`:
   - `start() -> str` — Initializes two `gpiozero.OutputDevice` channels (`active_high=False` by default so boot pull-ups on GPIOs 5 and 6 keep both relays safely OFF) and syncs initial state.
-  - `sync_state()` — Drives Relay 1 (`roger_pin`) from `state.flags["cochlear"]` and Relay 2 (`aux_pin`) from `state.flags["aux_relay"]`.
+  - `sync_state()` — Drives Relay 1 (`roger_pin`) from `state.flags["roger"]` and Relay 2 (`aux_pin`) from `state.flags["aux_relay"]`.
   - `stop()` — De-energizes both relays and closes the devices cleanly.
 
 ### `gpio_keypad.py`

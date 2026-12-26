@@ -28,7 +28,7 @@ def classify_notification(
     category: str,
     app_id: str,
 ) -> str | None:
-    """Map ANCS notification fields to a Van Gogh Box flag key."""
+    """Map ANCS notification fields to a VanGogh Box flag key."""
     cat_lower = category.strip().lower()
     app_lower = app_id.strip().lower()
 
