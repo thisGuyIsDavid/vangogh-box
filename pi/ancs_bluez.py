@@ -616,7 +616,7 @@ class BluezAncsReader:
                         GATT_CHAR_IFACE,
                         "WriteValue",
                         "aya{sv}",
-                        [cmd, {"type": Variant("s", "command")}],
+                        [cmd, {"type": Variant("s", "request")}],
                     )
             except Exception as exc:
                 self._pending_meta.pop(uid, None)
@@ -624,6 +624,8 @@ class BluezAncsReader:
 
     def _on_data_source(self, raw: bytes) -> None:
         self._attr_buf.extend(raw)
+        if not raw:
+            return
         while True:
             if self._attr_buf and self._attr_buf[0] != _CMD_GET_NOTIFICATION_ATTRIBUTES:
                 self._log(
