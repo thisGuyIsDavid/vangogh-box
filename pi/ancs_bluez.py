@@ -15,7 +15,7 @@ from ancs_common import (
 from state import BoxState
 
 try:
-    from dbus_fast import BusType, Message, Variant
+    from dbus_fast import BusType, Message, PropertyAccess, Variant
     from dbus_fast.aio import MessageBus
     from dbus_fast.service import ServiceInterface, dbus_property, method
 
@@ -27,6 +27,9 @@ except ImportError:  # pragma: no cover - dry-run / non-Linux fallback
     Variant = None  # type: ignore[assignment]
     MessageBus = None  # type: ignore[assignment]
     ServiceInterface = object  # type: ignore[assignment,misc]
+
+    class PropertyAccess:  # type: ignore[no-redef]
+        READ = "read"
 
     def dbus_property(*_args: Any, **_kwargs: Any) -> Callable[[Any], Any]:  # type: ignore[misc]
         def _wrap(fn: Any) -> Any:
@@ -197,19 +200,19 @@ if _HAS_DBUS_FAST:
             super().__init__(LE_ADV_IFACE)
             self._local_name = local_name
 
-        @dbus_property()
+        @dbus_property(access=PropertyAccess.READ)
         def Type(self) -> "s":  # type: ignore[name-defined]  # noqa: N802,F821
             return "peripheral"
 
-        @dbus_property()
+        @dbus_property(access=PropertyAccess.READ)
         def LocalName(self) -> "s":  # type: ignore[name-defined]  # noqa: N802,F821
             return self._local_name
 
-        @dbus_property()
+        @dbus_property(access=PropertyAccess.READ)
         def SolicitUUIDs(self) -> "as":  # type: ignore[name-defined]  # noqa: N802,F821
             return [ANCS_SERVICE_UUID]
 
-        @dbus_property()
+        @dbus_property(access=PropertyAccess.READ)
         def Discoverable(self) -> "b":  # type: ignore[name-defined]  # noqa: N802,F821
             return True
 
