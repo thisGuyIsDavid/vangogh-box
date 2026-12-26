@@ -232,6 +232,7 @@ class VanGoghConsole(App):
                 ),
                 on_flags_changed=self._on_ancs_flags_changed,
                 on_log=lambda msg: self._append_log("bluez", msg),
+                on_heartbeat=lambda: self.api.broadcast_state(),
             )
         else:
             self.ancs_backend = "xiao"

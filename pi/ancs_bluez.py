@@ -109,6 +109,7 @@ class BluezConfig:
     target_mac: str | None = None
     reconnect_delay: float = 2.0
     attr_timeout: float = 5.0
+    heartbeat_interval: float = 30.0
 
 
 def _is_audio_uuid(uuid: str) -> bool:
@@ -234,11 +235,13 @@ class BluezAncsReader:
         config: BluezConfig | None = None,
         on_flags_changed: OnFlagsChanged | None = None,
         on_log: OnBluezLog | None = None,
+        on_heartbeat: Callable[[], None] | None = None,
     ) -> None:
         self.state = state
         self.config = config or BluezConfig()
         self.on_flags_changed = on_flags_changed
         self.on_log = on_log
+        self.on_heartbeat = on_heartbeat
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._bus: Any = None
@@ -288,6 +291,16 @@ class BluezAncsReader:
             self.state.serial_alive = False
             if was_alive:
                 self._notify_flags({"serial_alive": False})
+
+    def _tick_heartbeat(self) -> None:
+        now = time.monotonic()
+        wall_ts = datetime.now().strftime("%H:%M:%S")
+        self.state.mark_heartbeat(now, wall_ts)
+        if self.on_heartbeat is not None:
+            try:
+                self.on_heartbeat()
+            except Exception:
+                pass
 
     async def _run_loop(self) -> None:
         if not _HAS_DBUS_FAST:
@@ -502,7 +515,12 @@ class BluezAncsReader:
                 "s",
                 [f"type='signal',interface='{PROPERTIES_IFACE}',member='PropertiesChanged'"],
             )
+            last_hb = time.monotonic()
             while not self._stop_event.is_set():
+                now_mono = time.monotonic()
+                if now_mono - last_hb >= self.config.heartbeat_interval:
+                    last_hb = now_mono
+                    self._tick_heartbeat()
                 objects = await self._get_managed_objects()
                 found = self._find_connected_device(objects, adapter_path, target_mac_norm)
                 if found is None:

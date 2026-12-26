@@ -88,11 +88,11 @@ Mode priority (highest to lowest):
 - `apply_ancs_notification(state, *, category_id, category, app_id, title="", subtitle="", preview="", alert_id=None, removed=False, wall_ts="") -> tuple[str | None, dict[str, bool]]`: Applies an ANCS event directly into `BoxState` (`record_notification`, `decrement_notification`, `upsert_alert`, `remove_alert`, or transient `ringing`) and returns `(flag_key, changed)`.
 
 ### `ancs_bluez.py`
-- `BluezConfig(adapter="hci0", device_name="VanGogh-Box", target_mac=None, reconnect_delay=2.0, attr_timeout=5.0)`
-- `BluezAncsReader(state, config=None, on_flags_changed=None, on_log=None)`:
+- `BluezConfig(adapter="hci0", device_name="VanGogh-Box", target_mac=None, reconnect_delay=2.0, attr_timeout=5.0, heartbeat_interval=30.0)`
+- `BluezAncsReader(state, config=None, on_flags_changed=None, on_log=None, on_heartbeat=None)`:
   - Drop-in alternative to `XiaoSerialReader` (`start() -> asyncio.Task[None]`, `async stop()`), using `dbus-fast` on the system D-Bus against BlueZ (verified working on Debian 13 trixie, BlueZ `5.82`).
   - Registers a BlueZ `Agent1` that auto-confirms pairing and rejects Classic audio profile authorizations (A2DP, AVRCP, HFP, HSP) in `AuthorizeService`, allowing `ControllerMode = dual` (visible in iOS Settings → Bluetooth) without routing call or media audio to the Pi.
-  - Subscribes to ANCS Notification Source & Data Source, requests attributes (`app_id`, `title`, `subtitle`, `message`) via Control Point, collects pre-existing active notifications (`EventFlagPreExisting`, `0x04`) replayed by iOS on initial subscribe (without triggering transient `ringing` on old calls), deduplicates active `uid` counts on modify/replay, tracks active `uid -> flag_key` mappings for accurate removals, and updates `ble_connected` and `serial_alive` (used as generic ANCS bridge health so `pixels.py`, `api_server.py`, and `web/index.html` stay unchanged).
+  - Subscribes to ANCS Notification Source & Data Source, requests attributes (`app_id`, `title`, `subtitle`, `message`) via Control Point, collects pre-existing active notifications (`EventFlagPreExisting`, `0x04`) replayed by iOS on initial subscribe (without triggering transient `ringing` on old calls), deduplicates active `uid` counts on modify/replay, tracks active `uid -> flag_key` mappings for accurate removals, refreshes `state.mark_heartbeat(...)` every `30s` (calling `on_heartbeat` so the web dashboard's **Last Heartbeat** ticks live without spamming logs), and updates `ble_connected` and `serial_alive` (used as generic ANCS bridge health so `pixels.py`, `api_server.py`, and `web/index.html` stay unchanged).
   - Switchable at runtime via `VANGOGH_ANCS_BACKEND=bluez` (default remains `xiao`).
 
 ### `serial_xiao.py`
