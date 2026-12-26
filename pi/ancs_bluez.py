@@ -519,9 +519,27 @@ class BluezAncsReader:
                     self._set_ble_connected(True)
                     chars = {}
                     ns_path = ds_path = cp_path = None
+                    last_diag: tuple[bool, tuple[str, ...]] | None = None
+                    try:
+                        await self._call(
+                            BLUEZ_SERVICE, dev_path, PROPERTIES_IFACE, "Set", "ssv",
+                            [DEVICE_IFACE, "Trusted", Variant("b", True)],
+                        )
+                    except Exception as exc:
+                        self._log(f"[BLUEZ] Trusted flag warning: {exc}")
 
                 if not (ns_path and ds_path and cp_path):
+                    dev_props = objects.get(dev_path, {}).get(DEVICE_IFACE, {})
+                    resolved_var = dev_props.get("ServicesResolved")
+                    resolved = bool(resolved_var.value) if resolved_var else False
                     chars = self._find_ancs_chars(objects, dev_path)
+                    diag = (resolved, tuple(sorted(chars)))
+                    if diag != last_diag:
+                        last_diag = diag
+                        self._log(
+                            f"[BLUEZ] GATT status: ServicesResolved={resolved} "
+                            f"chars={list(diag[1])}"
+                        )
                     if {"ns", "cp", "ds"}.issubset(chars):
                         ns_path = chars["ns"]
                         cp_path = chars["cp"]
