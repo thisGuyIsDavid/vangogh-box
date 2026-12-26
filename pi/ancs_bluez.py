@@ -17,6 +17,7 @@ from state import BoxState
 try:
     from dbus_fast import BusType, Message, PropertyAccess, Variant
     from dbus_fast.aio import MessageBus
+    from dbus_fast.errors import DBusError
     from dbus_fast.service import ServiceInterface, dbus_property, method
 
     _HAS_DBUS_FAST = True
@@ -26,6 +27,7 @@ except ImportError:  # pragma: no cover - dry-run / non-Linux fallback
     Message = None  # type: ignore[assignment]
     Variant = None  # type: ignore[assignment]
     MessageBus = None  # type: ignore[assignment]
+    DBusError = RuntimeError  # type: ignore[assignment,misc]
     ServiceInterface = object  # type: ignore[assignment,misc]
 
     class PropertyAccess:  # type: ignore[no-redef]
@@ -186,7 +188,7 @@ if _HAS_DBUS_FAST:
         def AuthorizeService(self, device: "o", uuid: "s") -> None:  # type: ignore[name-defined]  # noqa: N802,F821
             if _is_audio_uuid(uuid):
                 self._log(f"[BLUEZ] Rejecting audio profile {uuid} from {device.rsplit('/', 1)[-1]}")
-                raise Exception("org.bluez.Error.Rejected: audio profiles disabled")
+                raise DBusError("org.bluez.Error.Rejected", "audio profiles disabled")
             self._log(f"[BLUEZ] Allowing service {uuid} for {device.rsplit('/', 1)[-1]}")
 
         @method()
