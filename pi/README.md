@@ -42,10 +42,11 @@ Mode priority (highest to lowest):
 | 1 | `ringing` | `ALERT:RINGING` | Fast amber/red strobe | `mode-ringing` |
 | 2 | `coffee` | `ALERT:COFFEE` | Pulsing orange | `mode-coffee` |
 | 3 | `in_meeting` | `IN:MEETING` | Steady soft violet | `mode-meeting` |
-| 4 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 | `mode-cochlear` |
-| 5 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath | `mode-connected` |
-| 6 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat | `mode-serial` |
-| 7 | *(none)* | `STANDBY` | All pixels off | `mode-standby` |
+| 4 | `reminder` | `REMINDER` | Soft sky-white breath | `mode-reminder` |
+| 5 | `cochlear` | `COCHLEAR:ON` | Subtle cyan-teal dot on pixel 0 | `mode-cochlear` |
+| 6 | `ble_connected` and `serial_alive` | `CONNECTED` | Calm green breath | `mode-connected` |
+| 7 | `serial_alive` | `SERIAL:ONLY` | Dim amber heartbeat | `mode-serial` |
+| 8 | *(none)* | `STANDBY` | All pixels off | `mode-standby` |
 
 ### `gpio_hall.py`
 - `HallConfig(pin=27, pull_up=True, active_state=None, bounce_time=0.05, dry_run=False)`
@@ -53,6 +54,33 @@ Mode priority (highest to lowest):
   - `start() -> str` — Attaches `gpiozero.DigitalInputDevice` callbacks (or dry-run) and syncs initial pin state into `coffee` (custom magnetic coffee coaster). Returns a status string.
   - `stop()` — Detaches callbacks and closes the device.
   - Dispatches state updates to the Textual thread via `app.call_from_thread(...)` when available.
+
+### `gpio_meeting.py`
+- `MeetingButtonConfig(pin=4, pull_up=True, bounce_time=0.05, dry_run=False)`
+- `MeetingButtonBridge(app, state, config=None, on_flags_changed=None, on_log=None)`:
+  - `start() -> str` — Attaches `gpiozero.Button` (or dry-run) on GPIO 4 (wired GPIO 4 ↔ GND). On each press, toggles `state.flags["in_meeting"]` on the Textual thread via `app.call_from_thread(...)`.
+  - `stop()` — Detaches callbacks and closes the device.
+
+### `gpio_controls.py`
+- `ControlsConfig(running_led_pin=17, shutdown_pin=22, shutdown_hold_sec=2.0, bounce_time=0.05, dry_run=False)`
+- `ControlsBridge(app, config=None, on_shutdown_requested=None, on_log=None)`:
+  - `start() -> str` — Turns GPIO 17 HIGH (`gpiozero.LED`) while `VanGoghConsole` is running, and attaches a `gpiozero.Button` on GPIO 22 (wired GPIO 22 ↔ GND, `hold_time=2.0s`).
+  - When GPIO 22 is held for `shutdown_hold_sec`, logs the event and invokes `on_shutdown_requested` on the Textual thread so the app shuts down cleanly and runs `systemctl poweroff`.
+  - `stop()` — Turns GPIO 17 LOW and closes both devices cleanly.
+
+### `gpio_relays.py`
+- `RelayConfig(roger_pin=5, aux_pin=6, active_high=False, dry_run=False)`
+- `RelayBridge(state, config=None, on_log=None)`:
+  - `start() -> str` — Initializes two `gpiozero.OutputDevice` channels (`active_high=False` by default so boot pull-ups on GPIOs 5 and 6 keep both relays safely OFF) and syncs initial state.
+  - `sync_state()` — Drives Relay 1 (`roger_pin`) from `state.flags["cochlear"]` and Relay 2 (`aux_pin`) from `state.flags["aux_relay"]`.
+  - `stop()` — De-energizes both relays and closes the devices cleanly.
+
+### `gpio_keypad.py`
+- `KeypadConfig(lock_pin=13, pulse_sec=0.15, active_high=True, dry_run=False)`
+- `KeypadBridge(config=None, on_log=None)`:
+  - `start() -> str` — Initializes `gpiozero.OutputDevice` on `lock_pin` (GPIO 13, default pull-down at boot) set safely OFF (`active_high=True` to drive the PC817 optocoupler LED).
+  - `async pulse_lock() -> bool` — Fires a non-blocking momentary pulse (`pulse_sec`, default `0.15s`) to trigger the keypad's lock command, guarding against overlapping pulses.
+  - `stop()` — Forces `lock_pin` LOW and closes the device.
 
 ### `serial_xiao.py`
 - `XiaoSerialReader(state, port=DEFAULT_XIAO_PORT, baudrate=115200, reconnect_delay=1.5, on_flags_changed=None, on_log=None)`:
@@ -76,10 +104,22 @@ Mode priority (highest to lowest):
   - Updates `state.mark_heartbeat(...)` and `state.serial_alive`.
 
 ### `api_server.py`
-- `StateApiServer(state, on_flags_changed=None, on_log=None, api_key=None)`:
+- `StateApiServer(state, on_flags_changed=None, on_log=None, api_key=None, on_lock_action=None, get_mode=None)`:
   - `async start(host="0.0.0.0", port=8787)`
-  - `async stop()`
-  - Supports `GET /state` and `POST /state` with `X-VanGogh-Key` HMAC auth and sanitized `X-VanGogh-Source` header tracking.
+  - `async stop()` — Closes listening socket and any active SSE clients.
+  - `broadcast_state()` — Pushes an `event: state` JSON payload (`mode`, `state`) to all connected SSE clients.
+  - `broadcast_event(source, message, ts="")` — Records a feed entry in the recent ring buffer (60 items) and pushes `event: log` to all connected SSE clients.
+  - Supports read-only `GET /`, `GET /events` (SSE), and `GET /state` (open behind `tailscale0` `ufw`), plus HMAC-authenticated `POST /state` and `POST /action/lock` with `X-VanGogh-Key` and sanitized `X-VanGogh-Source`.
+
+### `web/index.html`
+- Single static, read-only, zero-dependency HTML/CSS/JS display tailored for iPad/phone Safari (`apple-mobile-web-app-capable`). Connects to `/events` via `EventSource` with automatic reconnect and mirrors the Textual TUI layout (`#banner`, `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated 8-LED NeoPixel strip).
+
+### `reminders.py`
+- `ReminderSpec(key, message, interval_seconds, active_hours=None, enabled=True)`: Immutable definition for a recurring desk reminder (`active_hours` is `(start_hour, end_hour)` in 24-hour local time, e.g. `(7, 17)` for `7:00 AM–5:00 PM`).
+- `DEFAULT_REMINDERS`: `posture` (`"Check your posture"`, `1800s` / 30 min, `active_hours=(7, 17)`).
+- `ReminderScheduler(reminders=None, start_mono=None)`:
+  - `tick(now=None, local_dt=None) -> list[ReminderSpec]` — Returns any reminders whose interval has elapsed within `active_hours` and advances their next due time using `time.monotonic()`.
+  - `reset_all(now=None)` — Reschedules all timers from `now`.
 
 ### `watchdog.py`
 - `StateWatchdog`:
@@ -87,6 +127,7 @@ Mode priority (highest to lowest):
   - `expire_stale(state, now=None) -> dict[str, bool]` — Resets expired transient flags to `False`.
 
 ### `widgets/`
+- `ReminderBox(Static)` (`reminder.py`) — Standalone reminder box mounted in the left column directly above `FlagRack`. Displays the active reminder message (e.g., `"Check your posture"`) in a highlighted sky-blue style when `state.flags["reminder"]` is `True`, or a dim idle state (`"No active reminder"`) otherwise.
 - `CountBar(Horizontal)` (`counts.py`) — Large-numeral horizontal bar mounted directly below `#banner`, showing one tile per key in `NOTIFICATION_KEYS` (`TEXT`, `MISSED`, `VOICEMAIL`, `MAIL`, `OUTLOOK`, `TEAMS`). Each tile pairs a centered, **bold** Textual `Digits` counter on top with a horizontally centered source `Label` underneath; tiles dim when `0` and light up with their matching category color when `> 0`.
 - `PreviewBox(DataTable)` (`previews.py`) — Mounted above `AlertFeed` on the right side of `#main`. Displays active ANCS alerts (newest first) with explicit column widths: `TYPE` (`width=10`, color-coded category label), `FROM` (`width=20`, sender/title), and `PREVIEW` (message body or subtitle snippet). Updates immediately on alert add/remove and clears matching entries on `u`.
 - `FlagRack(DataTable)` (`flags.py`) — Displays `FLAG` (`width=12`), `STATE` (`width=11`), and `TTL` (`width=7`) rows for `FLAG_SPECS` using explicit column widths and stored `_state_col_key` so `YES (N)` counts never clip. Active notification flags with counts > 0 render as `YES (N)`. Color-coded with `rich.text.Text`:
@@ -104,7 +145,7 @@ Mode priority (highest to lowest):
 
 ### `app.py`
 - `VanGoghConsole(App)`:
-  - Wires `PixelController`, `HallSensorBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
+  - Wires `PixelController`, `HallSensorBridge`, `MeetingButtonBridge`, `ControlsBridge`, `RelayBridge`, `KeypadBridge`, `XiaoSerialReader`, `StateApiServer`, and `StateWatchdog`.
   - Updates `#banner` CSS class (`mode-ringing`, `mode-coffee`, `mode-meeting`, `mode-cochlear`, `mode-connected`, `mode-serial`, `mode-standby`) to match `pixels.current_mode` and displays non-notification flags (`RINGING`, `COFFEE`, `MEETING`, `COCHLEAR`, `XIAO`, `BLE`) so the banner stays compact alongside `CountBar`.
   - `#flags` pane width is `38` so `YES (N)` counts never clip.
   - Key bindings: `q` (Quit), `c` (Clear feed log), `r` (Reset transient flags), `u` (Clear unread notification flags and counts).

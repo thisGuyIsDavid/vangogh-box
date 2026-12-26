@@ -144,13 +144,15 @@ class PixelController:
 
     def _select_mode(self) -> str:
         flags = self.state.flags
-        # Priority: ringing > coffee > in_meeting > cochlear > connected > serial_only > standby.
+        # Priority: ringing > coffee > in_meeting > reminder > cochlear > connected > serial_only > standby.
         if flags.get("ringing", False):
             return "ALERT:RINGING"
         if flags.get("coffee", False):
             return "ALERT:COFFEE"
         if flags.get("in_meeting", False):
             return "IN:MEETING"
+        if flags.get("reminder", False):
+            return "REMINDER"
         if flags.get("cochlear", False):
             return "COCHLEAR:ON"
         if flags.get("ble_connected", False) and flags.get("serial_alive", False):
@@ -177,6 +179,11 @@ class PixelController:
         if mode == "IN:MEETING":
             # Steady soft violet while actively in a meeting (non-distracting on camera).
             return [(72, 0, 120)] * n
+
+        if mode == "REMINDER":
+            # Soft sky-white breath for desk timer reminders.
+            breath = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(frame * 0.10))
+            return [(int(70 * breath), int(110 * breath), int(140 * breath))] * n
 
         if mode == "COCHLEAR:ON":
             # Subtle cyan-teal indicator on pixel 0 so alerts remain distinct.

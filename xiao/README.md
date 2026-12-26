@@ -19,9 +19,10 @@ CircuitPython firmware for the Seeed XIAO nRF52840 Sense acting as the BLE ANCS 
   - `D1` + RGB (active-low): Green when BLE connected, red when disconnected, blue on unhandled exit.
 - **Real-time Phone Calls & Alert Clearing**:
   - Polls `ans.wait_for_new_notifications(timeout=0.5)` so incoming BLE notifications arrive immediately without blocking on a 30-second sleep.
-  - Caches seen active notifications by `alert_id` in RAM (`_seen_alerts`) so repeated polls avoid redundant BLE attribute reads.
+  - Keeps `_seen_alerts` ultra-compact in RAM (`alert_id -> (category_id, kind)` only) so large notification backlogs on the iPhone never exhaust the nRF52840 heap; `title`, `subtitle`, and `preview` are emitted once on `"added"` and immediately discarded after `gc.collect()`.
+  - Reuses the single `counts` dict and calls `gc.collect()` periodically (and inside `except MemoryError:`) to prevent heap fragmentation on CircuitPython 10.
   - Skips syncing/heartbeat overrides if `active_ans` is momentarily `None` so counts never flicker to zero during reconnect transitions.
-  - When a notification disappears from `ans.active_notifications` (dismissed/read on the phone), emits a `type: "notification"` JSON line with `"event_id": "removed"` and forces an immediate `heartbeat` snapshot so the Pi clears/updates counts right away.
+  - When a notification disappears from `ans.active_notifications` (dismissed/read on the phone), emits a `type: "notification"` JSON line with `"event_id": "removed"` and forces an immediate `heartbeat` snapshot so the Pi clears/updates counts and removes the alert preview by `alert_id`.
   - Forces an immediate `heartbeat` snapshot whenever `ringing` (`category_id == 1`) starts/stops or any tracked count changes (zero spam for unchanged sitting alerts).
 - **30-Second Heartbeat Snapshot**:
   - Every `HEARTBEAT_INTERVAL = 30.0` seconds (via `time.monotonic()`), emits the current authoritative counts:

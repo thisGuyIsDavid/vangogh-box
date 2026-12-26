@@ -4,6 +4,7 @@ import asyncio
 import os
 from pathlib import Path
 import signal
+import subprocess
 import threading
 from typing import Any
 
@@ -13,12 +14,17 @@ from textual.css.query import NoMatches
 from textual.widgets import Footer, Header, Static
 
 from api_server import StateApiServer
+from gpio_controls import ControlsBridge, ControlsConfig
 from gpio_hall import HallConfig, HallSensorBridge
+from gpio_keypad import KeypadBridge, KeypadConfig
+from gpio_meeting import MeetingButtonBridge, MeetingButtonConfig
+from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
+from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
 from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS, yn
 from watchdog import StateWatchdog
-from widgets import AlertFeed, CountBar, FlagRack, PreviewBox
+from widgets import AlertFeed, CountBar, FlagRack, PreviewBox, ReminderBox
 
 
 def _env_int(name: str, default: int) -> int:
@@ -27,6 +33,16 @@ def _env_int(name: str, default: int) -> int:
         return default
     try:
         return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
     except ValueError:
         return default
 
@@ -67,6 +83,11 @@ class VanGoghConsole(App):
         border: tall #a855f7;
         color: #faf5ff;
     }
+    #banner.mode-reminder {
+        background: #0c4a6e;
+        border: tall #38bdf8;
+        color: #f0f9ff;
+    }
     #banner.mode-cochlear {
         background: #083344;
         border: tall #22d3ee;
@@ -90,8 +111,11 @@ class VanGoghConsole(App):
     #main {
         height: 1fr;
     }
-    #flags {
+    #left {
         width: 38;
+    }
+    #flags {
+        height: 1fr;
         border: tall $primary;
     }
     #right {
@@ -112,6 +136,7 @@ class VanGoghConsole(App):
         ("q", "quit", "Quit"),
         ("c", "clear_alerts", "Clear Alerts"),
         ("r", "reset_transient", "Reset Alerts"),
+        ("a", "ack_reminder", "Ack Reminder"),
         ("u", "clear_notifications", "Clear Unread"),
     ]
 
@@ -119,6 +144,7 @@ class VanGoghConsole(App):
         super().__init__()
         self.state = BoxState()
         self.watchdog = StateWatchdog()
+        self.reminders = ReminderScheduler()
 
         self.pixels = PixelController(
             state=self.state,
@@ -138,6 +164,45 @@ class VanGoghConsole(App):
             on_flags_changed=self._on_hall_flags_changed,
             on_log=lambda msg: self._append_log("hall", msg),
         )
+        self.meeting_btn = MeetingButtonBridge(
+            app=self,
+            state=self.state,
+            config=MeetingButtonConfig(
+                pin=_env_int("VANGOGH_MEETING_PIN", 4),
+                dry_run=_env_bool("VANGOGH_DISABLE_MEETING", False),
+            ),
+            on_flags_changed=self._on_meeting_flags_changed,
+            on_log=lambda msg: self._append_log("meeting", msg),
+        )
+        self.controls = ControlsBridge(
+            app=self,
+            config=ControlsConfig(
+                running_led_pin=_env_int("VANGOGH_RUNNING_LED_PIN", 17),
+                shutdown_pin=_env_int("VANGOGH_SHUTDOWN_PIN", 22),
+                shutdown_hold_sec=_env_float("VANGOGH_SHUTDOWN_HOLD_SEC", 2.0),
+                dry_run=_env_bool("VANGOGH_DISABLE_CONTROLS", False),
+            ),
+            on_shutdown_requested=self._request_poweroff_shutdown,
+            on_log=lambda msg: self._append_log("gpio", msg),
+        )
+        self.relays = RelayBridge(
+            state=self.state,
+            config=RelayConfig(
+                roger_pin=_env_int("VANGOGH_ROGER_RELAY_PIN", 5),
+                aux_pin=_env_int("VANGOGH_AUX_RELAY_PIN", 6),
+                active_high=_env_bool("VANGOGH_RELAY_ACTIVE_HIGH", False),
+                dry_run=_env_bool("VANGOGH_DISABLE_RELAYS", False),
+            ),
+            on_log=lambda msg: self._append_log("relays", msg),
+        )
+        self.keypad = KeypadBridge(
+            config=KeypadConfig(
+                lock_pin=_env_int("VANGOGH_LOCK_PIN", 13),
+                pulse_sec=_env_float("VANGOGH_LOCK_PULSE_SEC", 0.15),
+                dry_run=_env_bool("VANGOGH_DISABLE_KEYPAD", False),
+            ),
+            on_log=lambda msg: self._append_log("keypad", msg),
+        )
 
         self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
         self.api_port = _env_int("VANGOGH_API_PORT", 8787)
@@ -147,6 +212,8 @@ class VanGoghConsole(App):
             on_flags_changed=self._on_api_flags_changed,
             on_log=self._append_api_log,
             api_key=self.api_key,
+            on_lock_action=self.keypad.pulse_lock,
+            get_mode=lambda: self.pixels.current_mode,
         )
 
         self.xiao_port = os.environ.get("VANGOGH_XIAO_PORT") or None
@@ -161,6 +228,7 @@ class VanGoghConsole(App):
 
         self._main_thread_id: int | None = None
         self._shutting_down = False
+        self._poweroff_on_exit = False
         self._shutdown_task: asyncio.Task[None] | None = None
 
     def compose(self) -> ComposeResult:
@@ -168,8 +236,10 @@ class VanGoghConsole(App):
         yield Static("VAN GOGH BOX  |  BOOTING", id="banner")
         yield CountBar(id="count-bar")
         with Horizontal(id="main"):
-            with Vertical(id="flags"):
-                yield FlagRack(id="flag-rack")
+            with Vertical(id="left"):
+                yield ReminderBox(id="reminder-box")
+                with Vertical(id="flags"):
+                    yield FlagRack(id="flag-rack")
             with Vertical(id="right"):
                 with Vertical(id="previews"):
                     yield PreviewBox(id="preview-box")
@@ -182,6 +252,10 @@ class VanGoghConsole(App):
         self.pixels.start()
         self.xiao.start()
         hall_status = self.hall.start()
+        meeting_status = self.meeting_btn.start()
+        controls_status = self.controls.start()
+        relays_status = self.relays.start()
+        keypad_status = self.keypad.start()
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -199,7 +273,12 @@ class VanGoghConsole(App):
 
         flags_tracked = ", ".join(spec.key for spec in FLAG_SPECS)
         auth_mode = "key-required" if self.api_key else "OPEN"
-        self._write_feed_event("boot", f"Pixels: {self.pixels.backend} | Hall: {hall_status}")
+        self._write_feed_event(
+            "boot",
+            f"Pixels: {self.pixels.backend} | Hall: {hall_status} | "
+            f"Meeting: {meeting_status} | Controls: {controls_status} | "
+            f"Relays: {relays_status} | Keypad: {keypad_status}",
+        )
         self._write_feed_event(
             "api",
             f"Listening on {self.api_host}:{self.api_port} ({auth_mode}) | flags=[{flags_tracked}]",
@@ -218,6 +297,10 @@ class VanGoghConsole(App):
         if self._shutdown_task is None or self._shutdown_task.done():
             self._shutdown_task = asyncio.create_task(self._shutdown_and_exit())
 
+    def _request_poweroff_shutdown(self) -> None:
+        self._poweroff_on_exit = True
+        self._request_signal_shutdown()
+
     async def _shutdown_and_exit(self) -> None:
         await self._shutdown()
         self.exit()
@@ -232,12 +315,17 @@ class VanGoghConsole(App):
         await self.api.stop()
         await self.xiao.stop()
         self.hall.stop()
+        self.meeting_btn.stop()
+        self.keypad.stop()
+        self.relays.stop()
+        self.controls.stop()
         await self.pixels.stop()
 
     def _write_feed_event(self, source: str, message: str) -> None:
         feed = self._safe_feed()
         if feed is not None:
             feed.append_event(source, message)
+        self.api.broadcast_event(source, message)
 
     def _append_log(self, source: str, message: str) -> None:
         if self._main_thread_id is not None and threading.get_ident() != self._main_thread_id:
@@ -282,6 +370,9 @@ class VanGoghConsole(App):
             self.watchdog.touch(active_keys)
         self._sync_ui_and_pixels(changed)
 
+    def _on_meeting_flags_changed(self, changed: dict[str, bool]) -> None:
+        self._sync_ui_and_pixels(changed)
+
     def _handle_local_change(self, source: str, changed: dict[str, bool]) -> None:
         summary = ", ".join(f"{k}={yn(v)}" for k, v in changed.items())
         self._write_feed_event(source, f"State -> {summary}")
@@ -290,17 +381,39 @@ class VanGoghConsole(App):
     def _on_watchdog_tick(self) -> None:
         if self._shutting_down:
             return
+        sync_needed = False
+        changed_map: dict[str, bool] = {}
+
         expired = self.watchdog.expire_stale(self.state)
         if expired:
             summary = ", ".join(f"{k}=NO(ttl)" for k in expired)
             self._write_feed_event("watchdog", f"Expired {summary}")
-            self._sync_ui_and_pixels(expired)
+            changed_map.update(expired)
+            sync_needed = True
+
+        due_reminders = self.reminders.tick()
+        if due_reminders:
+            latest = due_reminders[-1]
+            self.state.active_reminder = latest.message
+            rem_changed = self.state.apply_flags({"reminder": True})
+            self.watchdog.touch(["reminder"])
+            for spec in due_reminders:
+                self._write_feed_event("reminder", spec.message)
+            changed_map.update(rem_changed)
+            sync_needed = True
+
+        if sync_needed:
+            self._sync_ui_and_pixels(changed_map)
 
     def _sync_ui_and_pixels(self, changed: dict[str, bool] | None = None) -> None:
         if self._shutting_down:
             return
         try:
             self.query_one("#count-bar", CountBar).sync_state(self.state)
+        except NoMatches:
+            pass
+        try:
+            self.query_one("#reminder-box", ReminderBox).sync_state(self.state)
         except NoMatches:
             pass
         try:
@@ -312,8 +425,10 @@ class VanGoghConsole(App):
         except NoMatches:
             pass
 
+        self.relays.sync_state()
         self.pixels.notify_flags_changed(changed)
         mode = self.pixels.current_mode
+        self.api.broadcast_state()
 
         src = self.state.last_api_source or "none"
         banner_bits = [f"VAN GOGH BOX  |  {mode}", f"LAST:{src}"]
@@ -326,6 +441,7 @@ class VanGoghConsole(App):
             "ALERT:RINGING": "mode-ringing",
             "ALERT:COFFEE": "mode-coffee",
             "IN:MEETING": "mode-meeting",
+            "REMINDER": "mode-reminder",
             "COCHLEAR:ON": "mode-cochlear",
             "CONNECTED": "mode-connected",
             "SERIAL:ONLY": "mode-serial",
@@ -357,6 +473,14 @@ class VanGoghConsole(App):
             self._write_feed_event("ui", f"Cleared {summary}")
             self._sync_ui_and_pixels(changed)
 
+    def action_ack_reminder(self) -> None:
+        had_msg = self.state.active_reminder is not None
+        changed = self.state.apply_flags({"reminder": False})
+        if changed or had_msg:
+            self.state.active_reminder = None
+            self._write_feed_event("reminder", "Acknowledged")
+            self._sync_ui_and_pixels(changed)
+
     def action_clear_notifications(self) -> None:
         changed = self.state.clear_notifications()
         if changed:
@@ -382,6 +506,8 @@ def main() -> None:
 
     app = VanGoghConsole()
     app.run()
+    if app._poweroff_on_exit:
+        subprocess.run(["systemctl", "poweroff"], check=False)
 
 
 if __name__ == "__main__":

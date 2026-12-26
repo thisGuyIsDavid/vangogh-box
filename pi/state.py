@@ -21,8 +21,10 @@ class FlagSpec:
 FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("ringing", "RINGING", default=False, ttl_seconds=30.0),
     FlagSpec("coffee", "COFFEE", default=False, ttl_seconds=120.0),
+    FlagSpec("reminder", "REMINDER", default=False, ttl_seconds=60.0),
     FlagSpec("in_meeting", "MEETING", default=False, ttl_seconds=None),
     FlagSpec("cochlear", "COCHLEAR", default=False, ttl_seconds=None),
+    FlagSpec("aux_relay", "RELAY2", default=False, ttl_seconds=None),
     FlagSpec("unread_text", "TEXT", default=False, ttl_seconds=None),
     FlagSpec("missed_call", "MISSED", default=False, ttl_seconds=None),
     FlagSpec("voicemail", "VOICEMAIL", default=False, ttl_seconds=None),
@@ -61,6 +63,7 @@ class BoxState:
         default_factory=lambda: {key: 0 for key in NOTIFICATION_KEYS}
     )
     active_alerts: dict[str, dict[str, str]] = field(default_factory=dict)
+    active_reminder: str | None = None
     last_api_source: str | None = None
     last_heartbeat_mono: float | None = None
     last_heartbeat_ts: str | None = None
@@ -189,6 +192,8 @@ class BoxState:
                 self.notification_counts[key] = 0
                 for aid in [k for k, v in self.active_alerts.items() if v.get("kind") == key]:
                     self.active_alerts.pop(aid, None)
+            if key == "reminder" and not value:
+                self.active_reminder = None
         return changed
 
     def to_dict(self) -> dict[str, object]:
@@ -198,6 +203,7 @@ class BoxState:
             **self.flags,
             "notification_counts": dict(self.notification_counts),
             "active_alerts": list(self.active_alerts.values()),
+            "active_reminder": self.active_reminder,
             "last_api_source": self.last_api_source,
             "last_heartbeat_ts": self.last_heartbeat_ts,
         }

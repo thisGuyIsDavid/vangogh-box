@@ -8,12 +8,18 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 
 - `pi/state.py` — Single source of truth for flags (`FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`), `NOTIFICATION_KEYS`, `yn()` formatting helper, and the `BoxState` dataclass (including `serial_alive` property sync, `mark_heartbeat()`, and `notification_counts`).
 - `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
-- `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` (`GET /state`, `POST /state`) with HMAC-verified `X-VanGogh-Key` auth and header-only `X-VanGogh-Source` tracking.
+- `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the read-only live web display (`GET /`, `GET /events` SSE, `GET /state`) and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
+- `pi/web/index.html` — Single self-contained, zero-dependency, read-only web dashboard for iPad/phone/browser viewing over Tailscale (mirrors `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated NeoPixel strip).
 - `pi/serial_xiao.py` — `XiaoSerialReader` reading JSON-line ANCS/status/heartbeat events from a Seeed XIAO nRF52840 Sense over USB (`serial_asyncio`, 115200 baud), classifying incoming calls, missed calls, voicemails, unread texts, Apple Mail, Outlook, and Teams messages.
 - `pi/pixels.py` — `PixelController` and `PixelConfig` driving NeoPixels on GPIO 18 via `rpi_ws281x`, with automatic dry-run fallback when hardware isn't available.
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
+- `pi/gpio_meeting.py` — `MeetingButtonBridge` and `MeetingButtonConfig` toggling `in_meeting` on the UI thread from a pull-up push button on GPIO 4.
+- `pi/gpio_controls.py` — `ControlsBridge` and `ControlsConfig` driving the app-running LED output on GPIO 17 and a hold-to-shutdown push button on GPIO 22 (`systemctl poweroff`).
+- `pi/gpio_relays.py` — `RelayBridge` and `RelayConfig` driving the 2-relay hobby board (active-low default on pull-up GPIOs 5 and 6): Relay 1 (`roger_pin=5`) mirrors `cochlear` for Roger base power, Relay 2 (`aux_pin=6`) mirrors `aux_relay`.
+- `pi/gpio_keypad.py` — `KeypadBridge` and `KeypadConfig` sending a momentary active-high pulse on GPIO 13 (via a PC817 DIP-4 optocoupler) to trigger the keypad `lock` command; GPIO 12 is reserved as a spare digital I/O communicator pin.
+- `pi/reminders.py` — `ReminderScheduler` and `ReminderSpec` driving recurring monotonic desk reminders (default: `posture` every `30m`, active `7:00 AM–5:00 PM` local time) into the transient `reminder` flag and `active_reminder` message.
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
-- `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
+- `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), `ReminderBox` (`reminder.py`, standalone reminder panel above `FlagRack` in the left column), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh`.
 
@@ -25,8 +31,10 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | --- | --- | --- | --- | --- |
 | `ringing` | `RINGING` | `False` | `30s` (transient) | XIAO ANCS incoming call events, HTTP API |
 | `coffee` | `COFFEE` | `False` | `120s` (transient) | GPIO 27 Hall sensor (coffee coaster), HTTP API |
-| `in_meeting` | `MEETING` | `False` | Latch (no TTL) | HTTP API (iOS/iPadOS Shortcut / Focus), planned Pi button |
-| `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API |
+| `reminder` | `REMINDER` | `False` | `60s` (transient) | `ReminderScheduler` (`posture` every 30m, 7 AM–5 PM), HTTP API |
+| `in_meeting` | `MEETING` | `False` | Latch (no TTL) | GPIO 4 push button (toggle), HTTP API (iOS/iPadOS Shortcut / Focus) |
+| `cochlear` | `COCHLEAR` | `False` | Latch (no TTL) | HTTP API (also drives Roger base relay on GPIO 5) |
+| `aux_relay` | `RELAY2` | `False` | Latch (no TTL) | HTTP API (drives second relay on GPIO 6) |
 | `unread_text` | `TEXT` | `False` | Latch (no TTL) | XIAO ANCS SMS/iMessage events, HTTP API |
 | `missed_call` | `MISSED` | `False` | Latch (no TTL) | XIAO ANCS missed call events, HTTP API |
 | `voicemail` | `VOICEMAIL` | `False` | Latch (no TTL) | XIAO ANCS voicemail events, HTTP API |
@@ -41,11 +49,14 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 ## HTTP State API (`pi/api_server.py`)
 
 - **Bind**: `VANGOGH_API_HOST` (default `0.0.0.0`), `VANGOGH_API_PORT` (default `8787`).
-- **Auth**: `X-VanGogh-Key` header verified with `hmac.compare_digest` against `VANGOGH_API_KEY`. If unset, the server runs open.
+- **Auth**: `X-VanGogh-Key` header verified with `hmac.compare_digest` against `VANGOGH_API_KEY` on all **`POST`** endpoints (`POST /state`, `POST /action/lock`). If unset, `POST` runs open. Read-only endpoints (`GET /`, `GET /events`, `GET /state`) stay accessible without a key prompt so Safari on the iPad opens instantly behind the `tailscale0` `ufw` rule.
 - **Source tracking**: Header-only via `X-VanGogh-Source` (sanitized to `[A-Za-z0-9._:-]`, max 16 chars; any `"source"` field in the JSON body is ignored).
 - **Endpoints**:
-  - `GET /state` → `{"ok": true, "state": <snapshot>}` (includes `flags`, unpacked flag booleans, `notification_counts`, `last_api_source`, and `last_heartbeat_ts`).
+  - `GET /` (or `/index.html`) → serves the static read-only web display (`pi/web/index.html`).
+  - `GET /events` → Server-Sent Events (SSE) stream pushing initial state + recent logs (`event: init`), live state updates (`event: state`), and feed entries (`event: log`).
+  - `GET /state` → `{"ok": true, "mode": ..., "state": <snapshot>}` (includes `flags`, unpacked flag booleans, `notification_counts`, `active_alerts`, `active_reminder`, `last_api_source`, and `last_heartbeat_ts`).
   - `POST /state` → applies known boolean flags via `BoxState.apply_flags()`, updates `last_api_source`, logs `[API:<source>]`, triggers `on_flags_changed(changed)`, and returns `{"ok": true, "source": ..., "changed": ..., "state": <snapshot>}`.
+  - `POST /action/lock` → fires a momentary pulse on GPIO 13 (`KeypadBridge.pulse_lock()`, via the PC817 optocoupler) to trigger the keypad lock command without touching latched flags. Uses the same `X-VanGogh-Key` auth and `X-VanGogh-Source` header tracking.
 
 ## Apple Shortcuts Pattern
 
@@ -76,6 +87,19 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_PIXEL_PIN` | `18` | BCM GPIO pin for NeoPixels |
 | `VANGOGH_HALL_PIN` | `27` | BCM GPIO pin for Hall sensor (coffee coaster) |
 | `VANGOGH_DISABLE_HALL` | `false` | Set `1`/`true`/`yes`/`on` to force Hall dry-run |
+| `VANGOGH_MEETING_PIN` | `4` | BCM GPIO pin for `in_meeting` toggle button |
+| `VANGOGH_DISABLE_MEETING` | `false` | Set `1`/`true`/`yes`/`on` to force meeting button dry-run |
+| `VANGOGH_RUNNING_LED_PIN` | `17` | BCM GPIO pin for app-running status LED |
+| `VANGOGH_SHUTDOWN_PIN` | `22` | BCM GPIO pin for hold-to-shutdown button |
+| `VANGOGH_SHUTDOWN_HOLD_SEC` | `2.0` | Seconds to hold shutdown button before `systemctl poweroff` |
+| `VANGOGH_DISABLE_CONTROLS` | `false` | Set `1`/`true`/`yes`/`on` to force running LED & shutdown button dry-run |
+| `VANGOGH_ROGER_RELAY_PIN` | `5` | BCM GPIO pin for Relay 1 (Roger base power, follows `cochlear`) |
+| `VANGOGH_AUX_RELAY_PIN` | `6` | BCM GPIO pin for Relay 2 (follows `aux_relay`) |
+| `VANGOGH_RELAY_ACTIVE_HIGH` | `false` | Set `1`/`true`/`yes`/`on` if 2-relay jumper is set to active-high |
+| `VANGOGH_DISABLE_RELAYS` | `false` | Set `1`/`true`/`yes`/`on` to force 2-relay dry-run |
+| `VANGOGH_LOCK_PIN` | `13` | BCM GPIO pin for keypad lock optocoupler (PC817) |
+| `VANGOGH_LOCK_PULSE_SEC` | `0.15` | Momentary pulse duration (seconds) for keypad lock |
+| `VANGOGH_DISABLE_KEYPAD` | `false` | Set `1`/`true`/`yes`/`on` to force keypad bridge dry-run |
 | `VANGOGH_XIAO_PORT` | Seeed by-id path | Override serial device path for XIAO |
 
 ## Development & Operations
@@ -109,6 +133,7 @@ Full-screen sizing in `bin/dev-tmux.sh`:
 - `q` — Quit cleanly
 - `c` — Clear the event feed log
 - `r` — Reset all transient flags (those with a TTL in `FLAG_SPECS`)
+- `a` — Acknowledge/dismiss the active reminder (resets `reminder` and clears `active_reminder`)
 - `u` — Clear unread notification flags (`unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, `teams_msg`) and reset their counts to `0`
 
 ## Repository Hygiene
@@ -137,12 +162,33 @@ sudo ufw status verbose
 
 - **Power supply**: Single Anker supply rated for Raspberry Pi 4 powers the Pi, the Roger base, and a USB-to-barrel 5V adapter feeding the NeoPixel strip and Hall-effect sensor.
 - **Common ground**: The Seeed XIAO nRF52840 Sense, Raspberry Pi, NeoPixel strip, Hall sensor, all 6 relays (hobby boards), and keypad extension share a common ground.
-- **Relays (6 total, hobby boards with onboard protection—no bare coils)**:
-  - **2-relay board**: Controlled by the Seeed XIAO nRF52840 Sense.
-  - **4-relay board**: Controlled by the Adafruit keypad extension.
-  - The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+- **Relays & optocouplers**:
+  - **2-relay hobby board (3.3V module, Pi-controlled, active-low jumper, pinout `GND - IN1 - IN2 - 3.3V`)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `cochlear`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+  - **Keypad switching (PC817 optocoupler)**: Replaced the former 4-relay board for keypad communication (isolated connect-to-ground closure).
 - **Audio & USB path**: Computer → USB hub → USB-to-3.5mm adapter → 3.5mm splitter → Roger base audio-in. The Adafruit keypad connects to the computer through the same USB hub.
-- **Pi GPIO**: NeoPixels on GPIO 18 (8 LEDs); Hall-effect sensor on GPIO 27 (pull-up, custom magnetic coffee coaster). A physical push button wired to a spare Pi GPIO pin is planned to toggle `in_meeting`.
+- **Pi GPIO**:
+  - **GPIO 18**: NeoPixels (8 LEDs).
+  - **GPIO 27**: Hall-effect sensor (pull-up, custom magnetic coffee coaster).
+  - **GPIO 4**: `in_meeting` toggle push button (internal pull-up; wire button **GPIO 4 ↔ GND**; confirm 1-Wire `dtoverlay=w1-gpio` is disabled in `/boot/firmware/config.txt`).
+  - **GPIO 17**: Application-running status LED (HIGH while `VanGoghConsole` is running, LOW on clean shutdown; wire with a 220Ω–330Ω resistor to GND).
+  - **3.3V rail**: Hardwired device-powered LED (3.3V → resistor → LED → GND; no software control).
+  - **GPIO 22**: Full Raspberry Pi shutdown button (internal pull-up; wire button **GPIO 22 ↔ GND**; hold `2.0s` to avoid accidental taps and trigger `systemctl poweroff`). Optional: `dtoverlay=gpio-shutdown,gpio_pin=22` can be used instead if shutdown should work even when the app isn't running.
+  - **GPIO 5**: Relay 1 (active-low, pull-up at boot) — Roger base power (mirrors `cochlear`).
+  - **GPIO 6**: Relay 2 (active-low, pull-up at boot) — auxiliary relay (mirrors `aux_relay`).
+  - **GPIO 13**: Keypad `lock` output (default pull-down at boot) driving a **PC817** DIP-4 optocoupler (`Pin 1` ← GPIO 13 via `330Ω`, `Pin 2` ← Pi GND; `Pin 4` → keypad `LOCK` input, `Pin 3` → keypad `GND`; momentary `0.15s` active-high pulse via `POST /action/lock`; keep as plain digital I/O).
+  - **GPIO 12**: Reserved spare keypad communicator pin (keep as plain digital I/O since hardware `PWM0` is used on `GPIO 18` for NeoPixels).
+- **Breakout & Protoboard Wire-Color Map** (**CZH-LABS D-1133** HAT on Pi + **ElectroCookie** protoboard with blue 2-pin 5V power jack at bottom and red 4-channel 3.3V ↔ 5V logic-level shifter):
+  - **Power / Ground**: Red (ElectroCookie) = external **5V** (HV side); White = **3.3V** from Pi (LV side); Black = **GND**.
+  - **7-pin header** (Pi HAT ↔ ElectroCookie; GND leftmost, 3.3V rightmost):
+    - White = `3.3V`; Black = `GND`
+    - Pi HAT Blue #1 = `GPIO 4` (`in_meeting` button) → Green on ElectroCookie
+    - Pi HAT Blue #2 = `GPIO 17` (app-running LED) → Blue on ElectroCookie
+    - Pi HAT Red #1 = `GPIO 18` (NeoPixels) → 3.3V ↔ 5V level shifter
+    - Pi HAT Red #2 = `GPIO 27` (Hall-effect coffee coaster) → 3.3V ↔ 5V level shifter
+    - Pi HAT Red #3 = `GPIO 22` (hold-to-shutdown button)
+  - **4-pin header** (upper cluster on Pi HAT):
+    - 2 Green jumpers = `GPIO 5` & `GPIO 6` (2-relay board)
+    - 2 Yellow jumpers = `GPIO 12` & `GPIO 13` (keypad communicator pins)
 - **Enclosure**: Custom handcrafted, ventilated wood box (RF-transparent for BLE; keep the XIAO antenna clear of metal brackets or relay boards).
 
 ## Open Deployment & Verification Tasks

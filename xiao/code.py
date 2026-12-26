@@ -1,25 +1,31 @@
+import gc
+import json
 import time
 import adafruit_ble
 from adafruit_ble.advertising.standard import SolicitServicesAdvertisement
 import adafruit_ble_apple_notification_center as ancs
 import board
 import digitalio
-import json
 
 HEARTBEAT_INTERVAL = 30.0
 POLL_TIMEOUT = 0.5
 ADV_INTERVAL = 0.2
 
-WATCHED_APPS = [
-    "com.microsoft.Office.Outlook",
-    "com.microsoft.skype.teams",
-    "com.apple.mobilemail",
-    "com.apple.MobileSMS",
-    "com.usbank.icmobilebanking",
-    # TODO: Google Talk
-]
-
 _SMS_APP_IDS = ("com.apple.mobilesms", "mobilesms", "messages")
+_COUNT_KEYS = (
+    "unread_text",
+    "missed_call",
+    "voicemail",
+    "apple_mail",
+    "outlook_mail",
+    "teams_msg",
+)
+_KIND_TO_APP_ID = {
+    "outlook_mail": "com.microsoft.Office.Outlook",
+    "teams_msg": "com.microsoft.skype.teams",
+    "apple_mail": "com.apple.mobilemail",
+    "unread_text": "com.apple.MobileSMS",
+}
 
 
 class OnboardLight:
@@ -73,6 +79,12 @@ class OnboardLight:
 onboard_light = OnboardLight()
 
 
+def _clean_text(value, limit):
+    if not isinstance(value, str) or not value:
+        return ""
+    return value[:limit].replace("\r", " ").replace("\n", " ")
+
+
 def _category_name(category_id):
     if category_id is not None and 0 <= category_id < len(ancs.NOTIFICATION_CATEGORIES):
         return ancs.NOTIFICATION_CATEGORIES[category_id]
@@ -109,14 +121,19 @@ def _classify(category_id, category, app_id):
 
 
 def _empty_counts():
-    return {
-        "unread_text": 0,
-        "missed_call": 0,
-        "voicemail": 0,
-        "apple_mail": 0,
-        "outlook_mail": 0,
-        "teams_msg": 0,
-    }
+    return {k: 0 for k in _COUNT_KEYS}
+
+
+def _snapshot_sig(ringing, counts):
+    return (
+        ringing,
+        counts["unread_text"],
+        counts["missed_call"],
+        counts["voicemail"],
+        counts["apple_mail"],
+        counts["outlook_mail"],
+        counts["teams_msg"],
+    )
 
 
 class NotificationService:
@@ -124,15 +141,11 @@ class NotificationService:
     def __init__(self):
         self.radio = adafruit_ble.BLERadio()
         self._last_heartbeat = 0.0
-        # Cache active notifications by alert_id so polls avoid repeated BLE reads.
+        # Store only compact (category_id, kind) tuples in RAM; Pi holds full previews.
         self._seen_alerts = {}
+        self._counts = _empty_counts()
 
     def _emit(self, payload):
-        msg = payload.get("message")
-        if isinstance(msg, dict):
-            for k in ("title", "subtitle", "preview", "detail"):
-                if isinstance(msg.get(k), str):
-                    msg[k] = msg[k].replace("\r", " ").replace("\n", " ")
         print(json.dumps(payload))
 
     def _stop_advertising(self):
@@ -151,85 +164,95 @@ class NotificationService:
         except Exception:
             pass
 
-    def _cache_notification(self, notification):
+    def _read_attr(self, notification, attr, limit):
+        try:
+            val = getattr(notification, attr)
+        except Exception:
+            return ""
+        return _clean_text(val, limit)
+
+    def _cache_and_emit_added(self, notification):
         alert_id = notification.id
         cat_id = notification.category_id
         cat_name = _category_name(cat_id)
-        try:
-            app_id = notification.app_id or ""
-        except Exception:
-            app_id = ""
-        try:
-            title = notification.title or ""
-        except Exception:
-            title = ""
-        try:
-            subtitle = notification.subtitle or ""
-        except Exception:
-            subtitle = ""
-        try:
-            body = notification.message or ""
-        except Exception:
-            body = ""
-        preview = (body or subtitle)[:120]
-
+        app_id = self._read_attr(notification, "app_id", 64)
         kind = _classify(cat_id, cat_name, app_id)
-        entry = {
-            "category_id": cat_id,
-            "category": cat_name,
-            "app_id": app_id,
-            "alert_id": alert_id,
-            "is_preexisting": notification.preexisting,
-            "title": title,
-            "subtitle": subtitle,
-            "preview": preview,
-            "kind": kind,
-        }
-        self._seen_alerts[alert_id] = entry
-        return entry
+        self._seen_alerts[alert_id] = (cat_id, kind)
+
+        title = self._read_attr(notification, "title", 48)
+        subtitle = self._read_attr(notification, "subtitle", 48)
+        body = self._read_attr(notification, "message", 96)
+        preview = body or subtitle
+
+        self._emit({
+            "type": "notification",
+            "event_id": "added",
+            "message": {
+                "category_id": cat_id,
+                "category": cat_name,
+                "app_id": app_id,
+                "alert_id": alert_id,
+                "is_preexisting": notification.preexisting,
+                "title": title,
+                "subtitle": subtitle,
+                "preview": preview,
+            },
+        })
+
+    def _emit_removed(self, alert_id, cat_id, kind):
+        self._emit({
+            "type": "notification",
+            "event_id": "removed",
+            "message": {
+                "category_id": cat_id,
+                "category": _category_name(cat_id),
+                "app_id": _KIND_TO_APP_ID.get(kind, ""),
+                "alert_id": alert_id,
+                "is_preexisting": False,
+                "title": "",
+                "subtitle": "",
+                "preview": "",
+            },
+        })
 
     def _sync_active_alerts(self, ans):
-        """Sync _seen_alerts with ans.active_notifications and return (removed_entries, ringing, counts)."""
-        removed = []
-        counts = _empty_counts()
+        """Sync compact _seen_alerts cache with ans.active_notifications."""
+        counts = self._counts
+        for k in _COUNT_KEYS:
+            counts[k] = 0
         ringing = False
 
         active_map = ans.active_notifications
-        current_ids = set(active_map.keys())
 
-        # Detect notifications cleared/read on the phone.
-        for alert_id in list(self._seen_alerts.keys()):
-            if alert_id not in current_ids:
-                removed.append(self._seen_alerts.pop(alert_id))
+        # Detect notifications cleared/read on the phone without allocating a full set.
+        removed_ids = None
+        for alert_id in self._seen_alerts:
+            if alert_id not in active_map:
+                if removed_ids is None:
+                    removed_ids = [alert_id]
+                else:
+                    removed_ids.append(alert_id)
 
-        # Cache any active alert not yet seen, then compute counts purely from cache.
+        removed_any = False
+        if removed_ids is not None:
+            removed_any = True
+            for alert_id in removed_ids:
+                cat_id, kind = self._seen_alerts.pop(alert_id)
+                self._emit_removed(alert_id, cat_id, kind)
+
+        # Cache any active alert not yet seen, then compute counts from compact tuples.
         for alert_id, notification in active_map.items():
             entry = self._seen_alerts.get(alert_id)
             if entry is None:
-                entry = self._cache_notification(notification)
-            kind = entry.get("kind")
+                self._cache_and_emit_added(notification)
+                entry = self._seen_alerts[alert_id]
+            kind = entry[1]
             if kind == "ringing":
                 ringing = True
             elif kind in counts:
                 counts[kind] += 1
 
-        return removed, ringing, counts
-
-    def emit_notification_entry(self, entry, event_id="added"):
-        self._emit({
-            "type": "notification",
-            "event_id": event_id,
-            "message": {
-                "category_id": entry["category_id"],
-                "category": entry["category"],
-                "app_id": entry["app_id"],
-                "alert_id": entry["alert_id"],
-                "is_preexisting": entry["is_preexisting"],
-                "title": entry["title"],
-                "subtitle": entry["subtitle"],
-                "preview": entry["preview"],
-            },
-        })
+        return removed_any, ringing, counts
 
     def heartbeat(self, ringing=False, counts=None, force=False):
         now = time.monotonic()
@@ -251,6 +274,7 @@ class NotificationService:
             self._stop_advertising()
             return
         self._seen_alerts.clear()
+        gc.collect()
         self._stop_advertising()
         advertisement = SolicitServicesAdvertisement()
         advertisement.solicited_services.append(ancs.AppleNotificationCenterService)
@@ -260,10 +284,12 @@ class NotificationService:
             self.heartbeat(False, _empty_counts())
             time.sleep(1)
         self._stop_advertising()
+        gc.collect()
 
     def run_alerts(self):
         self._seen_alerts.clear()
-        prev_snapshot = None
+        gc.collect()
+        prev_sig = None
         while self.radio.connected:
             active_ans = None
             for connection in self.radio.connections:
@@ -276,35 +302,43 @@ class NotificationService:
 
                 # Returns immediately when a new BLE notification arrives.
                 for notification in ans.wait_for_new_notifications(timeout=POLL_TIMEOUT):
-                    entry = self._cache_notification(notification)
-                    self.emit_notification_entry(entry, event_id="added")
+                    self._cache_and_emit_added(notification)
+                    gc.collect()
 
             if active_ans is None:
                 time.sleep(0.1)
                 continue
 
-            removed, ringing, counts = self._sync_active_alerts(active_ans)
-            for entry in removed:
-                self.emit_notification_entry(entry, event_id="removed")
-
-            snapshot = (ringing, tuple(sorted(counts.items())))
-            changed = (prev_snapshot is not None and snapshot != prev_snapshot) or bool(removed)
-            self.heartbeat(ringing, counts, force=(prev_snapshot is None or changed))
-            prev_snapshot = snapshot
+            removed_any, ringing, counts = self._sync_active_alerts(active_ans)
+            sig = _snapshot_sig(ringing, counts)
+            changed = (prev_sig is not None and sig != prev_sig) or removed_any
+            self.heartbeat(ringing, counts, force=(prev_sig is None or changed))
+            prev_sig = sig
+            gc.collect()
             time.sleep(0.1)
 
     def run(self):
-        failures = 0
         onboard_light.is_running()
         while True:
             try:
                 self.get_connection()
                 self.run_alerts()
+            except MemoryError:
+                self._seen_alerts.clear()
+                gc.collect()
+                onboard_light.is_disconnected()
+                self._emit({
+                    "type": "status",
+                    "message": {"status": "ERROR", "detail": "MemoryError: cleared cache"},
+                })
+                time.sleep(0.5)
+                continue
             except ConnectionError:
                 # Normal BLE drop or invalidated handle (e.g., CircuitPython AUTO_RELOAD).
                 self._seen_alerts.clear()
                 self._disconnect_all()
                 self._stop_advertising()
+                gc.collect()
                 onboard_light.is_disconnected()
                 self._emit({
                     "type": "status",
@@ -313,17 +347,15 @@ class NotificationService:
                 time.sleep(0.5)
                 continue
             except Exception as exc:
-                failures += 1
                 self._seen_alerts.clear()
                 self._disconnect_all()
                 self._stop_advertising()
+                gc.collect()
                 onboard_light.is_disconnected()
+                detail = _clean_text("{}: {}".format(type(exc).__name__, exc), 96)
                 self._emit({
                     "type": "status",
-                    "message": {
-                        "status": "ERROR",
-                        "detail": "{}: {}".format(type(exc).__name__, exc),
-                    },
+                    "message": {"status": "ERROR", "detail": detail},
                 })
                 time.sleep(1)
                 continue

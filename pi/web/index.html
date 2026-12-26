@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Van Gogh Box">
+<title>Van Gogh Box</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #161922;
+    --border-primary: #3b82f6;
+    --border-accent: #38bdf8;
+    --border-secondary: #64748b;
+    --text: #e2e8f0;
+    --dim: #64748b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: #1e293b;
+    color: #f8fafc;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #0f172a;
+    color: #94a3b8;
+  }
+  .status-pill.live { color: #4ade80; }
+  .status-pill .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #facc15;
+  }
+  .status-pill.live .dot { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+  .pixel-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+  }
+  .led {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #0f172a;
+    border: 1px solid #334155;
+  }
+  @keyframes skyBreath {
+    0%, 100% { background: #1e3a5f; box-shadow: 0 0 2px #38bdf833; }
+    50%      { background: #38bdf8; box-shadow: 0 0 8px #38bdf8cc; }
+  }
+  @keyframes ringPulse {
+    0%, 100% { background: #ff8c00; box-shadow: 0 0 8px #ff8c00; }
+    50%      { background: #dc2626; box-shadow: 0 0 8px #ef4444; }
+  }
+  .led.sky { animation: skyBreath 2.4s ease-in-out infinite; border-color: #7dd3fc; }
+  .led.violet { background: #7e22ce; box-shadow: 0 0 6px #a855f7; border-color: #c084fc; }
+  .led.cyan-dot { background: #06b6d4; box-shadow: 0 0 6px #22d3ee; border-color: #67e8f9; }
+  .led.orange { background: #ff8c00; box-shadow: 0 0 6px #ff8c00; border-color: #fdba74; }
+  .led.red { animation: ringPulse 0.6s steps(2, end) infinite; border-color: #fca5a5; }
+  .led.green { background: #22c55e; box-shadow: 0 0 5px #22c55e; border-color: #86efac; }
+  .led.amber { background: #eab308; box-shadow: 0 0 5px #eab308; border-color: #fde047; }
+
+  .banner {
+    padding: 9px 14px;
+    font-weight: 700;
+    border: 2px solid #52525b;
+    background: #1e293b;
+    color: #a1a1aa;
+    white-space: nowrap;
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+  .banner.mode-ringing   { background: #5c1010; border-color: #ff3b30; color: #fff5f5; }
+  .banner.mode-coffee    { background: #4d2600; border-color: #ff8c00; color: #fff7ed; }
+  .banner.mode-meeting   { background: #3b0764; border-color: #a855f7; color: #faf5ff; }
+  .banner.mode-reminder  { background: #0c4a6e; border-color: #38bdf8; color: #f0f9ff; }
+  .banner.mode-cochlear  { background: #083344; border-color: #22d3ee; color: #ecfeff; }
+  .banner.mode-connected { background: #0b3b1e; border-color: #22c55e; color: #f0fdf4; }
+  .banner.mode-serial    { background: #423104; border-color: #eab308; color: #fefce8; }
+  .banner.mode-standby   { background: #1e293b; border-color: #52525b; color: #a1a1aa; }
+
+  .count-bar {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+    padding: 8px;
+    background: #11131a;
+    border-bottom: 1px solid #1e293b;
+    flex-shrink: 0;
+  }
+  .tile {
+    background: var(--panel);
+    border: 1px solid #262b38;
+    border-radius: 4px;
+    padding: 8px 4px;
+    text-align: center;
+  }
+  .tile .digits {
+    font-size: clamp(22px, 3.6vw, 34px);
+    font-weight: 800;
+    line-height: 1.05;
+    color: #475569;
+  }
+  .tile .label {
+    font-size: 11px;
+    margin-top: 3px;
+    letter-spacing: 0.05em;
+    color: #64748b;
+  }
+  .tile.active.cyan .digits, .tile.active.cyan .label { color: #22d3ee; }
+  .tile.active.yellow .digits, .tile.active.yellow .label { color: #facc15; }
+  .tile.active.blue .digits, .tile.active.blue .label { color: #60a5fa; }
+  .tile.active.magenta .digits, .tile.active.magenta .label { color: #e879f9; }
+
+  .main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .left {
+    width: 300px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .reminder-box {
+    position: relative;
+    padding: 14px 12px 12px;
+    border: 2px solid #52525b;
+    background: var(--panel);
+    color: #94a3b8;
+    min-height: 62px;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .reminder-box .box-title {
+    position: absolute;
+    top: -9px;
+    left: 10px;
+    background: var(--bg);
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #94a3b8;
+  }
+  .reminder-box.active {
+    border-color: #38bdf8;
+    background: #0c4a6e;
+    color: #f0f9ff;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .reminder-box.active .box-title {
+    background: #0c4a6e;
+    color: #7dd3fc;
+  }
+  .flags {
+    flex: 1;
+    border: 2px solid var(--border-primary);
+    background: var(--panel);
+    padding: 6px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .right {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .previews {
+    flex: 1;
+    border: 2px solid var(--border-accent);
+    background: var(--panel);
+    padding: 6px;
+    overflow-y: auto;
+    min-height: 120px;
+  }
+  .feed {
+    flex: 1;
+    border: 2px solid var(--border-secondary);
+    background: #0d1017;
+    padding: 8px 10px;
+    overflow-y: auto;
+    line-height: 1.5;
+    font-size: 12px;
+    min-height: 120px;
+  }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    text-align: left;
+    color: #94a3b8;
+    border-bottom: 1px solid #262b38;
+    padding: 4px 6px;
+    font-weight: 700;
+  }
+  td { padding: 3px 6px; vertical-align: top; }
+  .flags tr:nth-child(even) td { background: #1a1e2a; }
+  .flags tr.row-highlight td { background: #0c4a6e55; }
+  .empty-row { color: #64748b; padding: 10px 6px; font-style: italic; }
+
+  .feed-line .ts { color: #64748b; margin-right: 6px; }
+  .tag-reminder { color: #38bdf8; font-weight: 700; }
+  .tag-pixels   { color: #e879f9; font-weight: 700; }
+  .tag-xiao     { color: #22d3ee; font-weight: 700; }
+  .tag-api      { color: #4ade80; font-weight: 700; }
+  .tag-boot     { color: #60a5fa; font-weight: 700; }
+  .tag-hall     { color: #fb923c; font-weight: 700; }
+  .tag-meeting  { color: #c084fc; font-weight: 700; }
+  .tag-watchdog { color: #facc15; font-weight: 700; }
+  .tag-relays   { color: #f8fafc; font-weight: 700; }
+  .tag-keypad   { color: #fde047; font-weight: 700; }
+  .tag-err      { color: #f87171; font-weight: 700; }
+
+  .c-dim { color: #64748b; }
+  .c-green { color: #4ade80; font-weight: 700; }
+  .c-red { color: #f87171; font-weight: 700; }
+  .c-orange { color: #ff8c00; font-weight: 700; }
+  .c-sky { color: #38bdf8; font-weight: 700; }
+  .c-purple { color: #c084fc; font-weight: 700; }
+  .c-cyan { color: #22d3ee; font-weight: 700; }
+  .c-blue { color: #60a5fa; font-weight: 700; }
+  .c-yellow { color: #facc15; font-weight: 700; }
+  .c-white { color: #f8fafc; font-weight: 700; }
+
+  @media (max-width: 780px) {
+    body { overflow-y: auto; }
+    .count-bar { grid-template-columns: repeat(3, 1fr); }
+    .main { flex-direction: column; }
+    .left { width: 100%; }
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <span>Van Gogh Box</span>
+    <span id="conn-pill" class="status-pill"><span class="dot"></span><span id="conn-text">CONNECTING</span></span>
+    <span id="clock">--:--:--</span>
+    <div class="pixel-strip" id="leds" title="NeoPixel status (GPIO 18)"></div>
+  </div>
+
+  <div id="banner" class="banner mode-standby">VAN GOGH BOX  |  BOOTING</div>
+
+  <div id="count-bar" class="count-bar"></div>
+
+  <div class="main">
+    <div class="left">
+      <div id="reminder-box" class="reminder-box">
+        <span class="box-title">REMINDER</span>
+        <span id="reminder-text">No active reminder</span>
+      </div>
+      <div class="flags">
+        <table>
+          <thead><tr><th>FLAG</th><th>STATE</th><th>TTL</th></tr></thead>
+          <tbody id="flag-rows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="previews">
+        <table>
+          <thead><tr><th style="width:92px">TYPE</th><th style="width:165px">FROM</th><th>PREVIEW</th></tr></thead>
+          <tbody id="preview-rows"><tr><td colspan="3" class="empty-row">No active alerts</td></tr></tbody>
+        </table>
+      </div>
+      <div id="feed" class="feed"></div>
+    </div>
+  </div>
+
+<script>
+const FLAG_SPECS = [
+  ["ringing", "RINGING", "30s"],
+  ["coffee", "COFFEE", "120s"],
+  ["reminder", "REMINDER", "60s"],
+  ["in_meeting", "MEETING", "latch"],
+  ["cochlear", "COCHLEAR", "latch"],
+  ["aux_relay", "RELAY2", "latch"],
+  ["unread_text", "TEXT", "latch"],
+  ["missed_call", "MISSED", "latch"],
+  ["voicemail", "VOICEMAIL", "latch"],
+  ["apple_mail", "MAIL", "latch"],
+  ["outlook_mail", "OUTLOOK", "latch"],
+  ["teams_msg", "TEAMS", "latch"],
+  ["serial_alive", "XIAO", "latch"],
+  ["ble_connected", "BLE", "latch"],
+];
+
+const COUNT_TILES = [
+  ["unread_text", "TEXT", "cyan"],
+  ["missed_call", "MISSED", "yellow"],
+  ["voicemail", "VOICEMAIL", "yellow"],
+  ["apple_mail", "MAIL", "blue"],
+  ["outlook_mail", "OUTLOOK", "blue"],
+  ["teams_msg", "TEAMS", "magenta"],
+];
+
+const NOTIF_KEYS = new Set(COUNT_TILES.map(t => t[0]));
+const HEALTH_KEYS = new Set(["serial_alive", "ble_connected"]);
+
+const FLAG_STYLES = {
+  ringing: "c-red",
+  coffee: "c-orange",
+  reminder: "c-sky",
+  in_meeting: "c-purple",
+  cochlear: "c-cyan",
+  aux_relay: "c-white",
+  unread_text: "c-cyan",
+  missed_call: "c-yellow",
+  voicemail: "c-yellow",
+  apple_mail: "c-blue",
+  outlook_mail: "c-blue",
+  teams_msg: "c-purple",
+  serial_alive: "c-green",
+  ble_connected: "c-green",
+};
+
+const BANNER_CLASS = {
+  "ALERT:RINGING": "mode-ringing",
+  "ALERT:COFFEE": "mode-coffee",
+  "IN:MEETING": "mode-meeting",
+  "REMINDER": "mode-reminder",
+  "COCHLEAR:ON": "mode-cochlear",
+  "CONNECTED": "mode-connected",
+  "SERIAL:ONLY": "mode-serial",
+  "STANDBY": "mode-standby",
+};
+
+function tagClass(src) {
+  const s = (src || "").toLowerCase();
+  if (s.includes("err")) return "tag-err";
+  if (s.startsWith("api")) return "tag-api";
+  if (s === "reminder") return "tag-reminder";
+  if (s === "pixels") return "tag-pixels";
+  if (s === "xiao") return "tag-xiao";
+  if (s === "hall") return "tag-hall";
+  if (s === "meeting") return "tag-meeting";
+  if (s === "watchdog") return "tag-watchdog";
+  if (s === "boot") return "tag-boot";
+  if (s === "relays") return "tag-relays";
+  if (s === "keypad") return "tag-keypad";
+  return "c-white";
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderState(mode, state) {
+  const flags = (state && state.flags) || state || {};
+  const counts = (state && state.notification_counts) || {};
+  const alerts = (state && state.active_alerts) || [];
+  const src = (state && state.last_api_source) || "none";
+
+  const banner = document.getElementById("banner");
+  banner.className = "banner " + (BANNER_CLASS[mode] || "mode-standby");
+  const bits = [`VAN GOGH BOX  |  ${mode}`, `LAST:${src}`];
+  for (const [k, label] of FLAG_SPECS) {
+    if (NOTIF_KEYS.has(k)) continue;
+    bits.push(`${label}=${flags[k] ? "YES" : "NO"}`);
+  }
+  banner.textContent = bits.join("  |  ");
+
+  const cbar = document.getElementById("count-bar");
+  cbar.innerHTML = COUNT_TILES.map(([k, label, color]) => {
+    const n = Number(counts[k] || 0);
+    const activeCls = n > 0 ? `active ${color}` : "";
+    return `<div class="tile ${activeCls}"><div class="digits">${n}</div><div class="label">${label}</div></div>`;
+  }).join("");
+
+  const rbox = document.getElementById("reminder-box");
+  const rtxt = document.getElementById("reminder-text");
+  const remActive = Boolean(flags.reminder);
+  rbox.classList.toggle("active", remActive);
+  rtxt.textContent = remActive ? (state.active_reminder || "Check your posture") : "No active reminder";
+
+  const fbody = document.getElementById("flag-rows");
+  fbody.innerHTML = FLAG_SPECS.map(([k, label, ttl]) => {
+    const active = Boolean(flags[k]);
+    const hl = (k === "reminder" && active) ? " class=\"row-highlight\"" : "";
+    let text = active ? "YES" : "NO";
+    if (active && NOTIF_KEYS.has(k) && Number(counts[k] || 0) > 0) {
+      text = `YES (${counts[k]})`;
+    }
+    const cls = active ? (FLAG_STYLES[k] || "c-white") : (HEALTH_KEYS.has(k) ? "c-red" : "c-dim");
+    return `<tr${hl}><td>${label}</td><td class="${cls}">${text}</td><td class="c-dim">${ttl}</td></tr>`;
+  }).join("");
+
+  const pbody = document.getElementById("preview-rows");
+  if (!alerts.length) {
+    pbody.innerHTML = `<tr><td colspan="3" class="empty-row">No active alerts</td></tr>`;
+  } else {
+    const newest = [...alerts].reverse();
+    pbody.innerHTML = newest.map(a => {
+      const cls = FLAG_STYLES[a.kind] || "c-white";
+      return `<tr><td class="${cls}">${escapeHtml(a.label || a.kind)}</td><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.preview)}</td></tr>`;
+    }).join("");
+  }
+
+  const leds = document.getElementById("leds");
+  let ledHtml = "";
+  for (let i = 0; i < 8; i++) {
+    let cls = "led";
+    if (mode === "ALERT:RINGING") cls += " red";
+    else if (mode === "ALERT:COFFEE") cls += " orange";
+    else if (mode === "IN:MEETING") cls += " violet";
+    else if (mode === "REMINDER") cls += " sky";
+    else if (mode === "COCHLEAR:ON" && i === 0) cls += " cyan-dot";
+    else if (mode === "CONNECTED") cls += " green";
+    else if (mode === "SERIAL:ONLY") cls += " amber";
+    ledHtml += `<span class="${cls}"></span>`;
+  }
+  leds.innerHTML = ledHtml;
+}
+
+function appendLog(entry) {
+  const feed = document.getElementById("feed");
+  const div = document.createElement("div");
+  div.className = "feed-line";
+  const ts = escapeHtml(entry.ts || "");
+  const src = escapeHtml(entry.source || "sys");
+  const msg = escapeHtml(entry.message || "");
+  div.innerHTML = `<span class="ts">${ts}</span><span class="${tagClass(entry.source)}">[${src}]</span> ${msg}`;
+  feed.appendChild(div);
+  while (feed.children.length > 150) {
+    feed.removeChild(feed.firstChild);
+  }
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function setConnected(ok) {
+  const pill = document.getElementById("conn-pill");
+  const text = document.getElementById("conn-text");
+  pill.classList.toggle("live", ok);
+  text.textContent = ok ? "LIVE" : "RECONNECTING";
+}
+
+function updateClock() {
+  document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+function connect() {
+  const es = new EventSource("/events");
+  es.addEventListener("open", () => setConnected(true));
+  es.addEventListener("init", e => {
+    setConnected(true);
+    const data = JSON.parse(e.data);
+    renderState(data.mode, data.state);
+    const feed = document.getElementById("feed");
+    feed.innerHTML = "";
+    (data.logs || []).forEach(appendLog);
+  });
+  es.addEventListener("state", e => {
+    const data = JSON.parse(e.data);
+    renderState(data.mode, data.state);
+  });
+  es.addEventListener("log", e => {
+    appendLog(JSON.parse(e.data));
+  });
+  es.addEventListener("error", () => {
+    setConnected(false);
+  });
+}
+
+connect();
+</script>
+</body>
+</html>
