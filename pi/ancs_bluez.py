@@ -63,7 +63,7 @@ AGENT_IFACE = "org.bluez.Agent1"
 ANCS_SERVICE_UUID = "7905f431-b5ce-4e99-a40f-4b1e122d00d0"
 ANCS_NOTIFICATION_SOURCE_UUID = "9fbf120d-6301-42d9-8c58-25e699a21dbd"
 ANCS_CONTROL_POINT_UUID = "69d1d8f3-45e1-49a8-9821-9bbdfdaad9d9"
-ANCS_DATA_SOURCE_UUID = "22eac6e9-29d6-4bb5-be44-b36ace7c7bfb"
+ANCS_DATA_SOURCE_UUID = "22eac6e9-24d6-4bb5-be44-b36ace7c7bfb"
 
 # Classic Bluetooth audio profile UUID prefixes rejected so iOS never routes audio to the Pi.
 _REJECTED_AUDIO_UUIDS = frozenset({
