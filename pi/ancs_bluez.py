@@ -248,6 +248,7 @@ class BluezAncsReader:
         self._active_uids: dict[int, tuple[int, str]] = {}
         self._attr_buf = bytearray()
         self._pending_meta: dict[int, tuple[int, str, bool]] = {}
+        self._cp_lock = asyncio.Lock()
 
     def start(self) -> asyncio.Task[None]:
         if self._task is None or self._task.done():
@@ -491,18 +492,21 @@ class BluezAncsReader:
         self._pending_meta.clear()
 
         def on_msg(msg: Any) -> bool:
-            if msg.interface != PROPERTIES_IFACE or msg.member != "PropertiesChanged":
-                return False
-            if len(msg.body) < 2:
-                return False
-            iface_name, changed_props = msg.body[0], msg.body[1]
-            if iface_name != GATT_CHAR_IFACE or "Value" not in changed_props:
-                return False
-            raw = bytes(changed_props["Value"].value)
-            if msg.path == ns_path:
-                asyncio.create_task(self._on_notification_source(raw, cp_path))
-            elif msg.path == ds_path:
-                self._on_data_source(raw)
+            try:
+                if msg.interface != PROPERTIES_IFACE or msg.member != "PropertiesChanged":
+                    return False
+                if len(msg.body) < 2:
+                    return False
+                iface_name, changed_props = msg.body[0], msg.body[1]
+                if iface_name != GATT_CHAR_IFACE or "Value" not in changed_props:
+                    return False
+                raw = bytes(changed_props["Value"].value)
+                if msg.path == ns_path:
+                    asyncio.create_task(self._on_notification_source(raw, cp_path))
+                elif msg.path == ds_path:
+                    self._on_data_source(raw)
+            except Exception as exc:
+                self._log(f"[BLUEZ] Signal handler error: {exc}")
             return False
 
         bus.add_message_handler(on_msg)
@@ -574,6 +578,7 @@ class BluezAncsReader:
     async def _on_notification_source(self, raw: bytes, cp_path: str | None) -> None:
         parsed = parse_notification_source(raw)
         if parsed is None:
+            self._log(f"[BLUEZ NS] Short payload len={len(raw)}")
             return
         event_id, event_flags, category_id, _count, uid = parsed
         preexisting = bool(event_flags & _EVENT_FLAG_PREEXISTING)
@@ -599,17 +604,20 @@ class BluezAncsReader:
             return
 
         if event_id in (_EVENT_ADDED, _EVENT_MODIFIED) and cp_path:
+            tag = "REPLAY" if preexisting else "LIVE"
+            self._log(f"[BLUEZ NS {tag}] event={event_id} flags=0x{event_flags:02x} cat={category} uid={uid}")
             self._pending_meta[uid] = (category_id, wall_ts, preexisting)
             cmd = build_get_attributes_cmd(uid)
             try:
-                await self._call(
-                    BLUEZ_SERVICE,
-                    cp_path,
-                    GATT_CHAR_IFACE,
-                    "WriteValue",
-                    "aya{sv}",
-                    [cmd, {"type": Variant("s", "command")}],
-                )
+                async with self._cp_lock:
+                    await self._call(
+                        BLUEZ_SERVICE,
+                        cp_path,
+                        GATT_CHAR_IFACE,
+                        "WriteValue",
+                        "aya{sv}",
+                        [cmd, {"type": Variant("s", "command")}],
+                    )
             except Exception as exc:
                 self._pending_meta.pop(uid, None)
                 self._log(f"[BLUEZ] Attribute request failed for uid={uid}: {exc}")
@@ -617,10 +625,18 @@ class BluezAncsReader:
     def _on_data_source(self, raw: bytes) -> None:
         self._attr_buf.extend(raw)
         while True:
+            if self._attr_buf and self._attr_buf[0] != _CMD_GET_NOTIFICATION_ATTRIBUTES:
+                self._log(
+                    f"[BLUEZ DS] Unexpected cmd_id={self._attr_buf[0]} "
+                    f"len={len(self._attr_buf)}; clearing buffer"
+                )
+                self._attr_buf.clear()
+                return
             result = parse_attribute_response(bytes(self._attr_buf))
             if result is None:
                 # Cap runaway buffer if packets are dropped.
                 if len(self._attr_buf) > 4096:
+                    self._log(f"[BLUEZ DS] Buffer overflow ({len(self._attr_buf)}B); clearing")
                     self._attr_buf.clear()
                 return
             uid, attrs, consumed = result
