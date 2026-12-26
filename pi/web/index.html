@@ -156,42 +156,59 @@
     opacity: 0.7;
   }
 
-  /* Reminder strip */
-  .reminder {
-    display: none;
+  /* Standalone reminder box in left rail (always visible, zero layout jump) */
+  .reminder-box {
+    background: var(--surface);
+    border: 1.5px solid var(--rule);
+    border-radius: 6px;
+    padding: 11px 13px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+  }
+
+  .reminder-head {
+    display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 12px 18px;
-    border-radius: 6px;
-    background: #0284c7;
-    color: #fff;
-    flex-shrink: 0;
-  }
-
-  .reminder.active { display: flex; }
-
-  .reminder-msg {
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-  }
-
-  .reminder-meta {
-    font-size: 11px;
-    font-weight: 700;
+    gap: 8px;
+    font-size: 10px;
+    font-weight: 750;
     letter-spacing: 0.1em;
     text-transform: uppercase;
-    opacity: 0.88;
-    white-space: nowrap;
+    color: var(--subtle);
   }
 
-  /* Main body: compact lamp rail + B-style notification inbox */
+  .reminder-msg {
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--subtle);
+    line-height: 1.3;
+  }
+
+  .reminder-box.active {
+    background: #0284c7;
+    border-color: #0369a1;
+  }
+
+  .reminder-box.active .reminder-head {
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  .reminder-box.active .reminder-msg {
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  /* Main body: grouped lamp rail + B-style notification inbox */
   .body {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 292px 1fr;
+    grid-template-columns: 308px 1fr;
     gap: 20px;
   }
 
@@ -212,7 +229,7 @@
     color: var(--subtle);
   }
 
-  /* Left rail: Physical-style indicator lamps */
+  /* Left rail: Physical-style grouped indicator lamps */
   .rail {
     display: flex;
     flex-direction: column;
@@ -223,37 +240,58 @@
     background: var(--panel);
     border: 1.5px solid var(--rule);
     border-radius: 6px;
-    padding: 14px;
+    padding: 13px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 13px;
+  }
+
+  .lamp-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .lamp-group-label {
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    padding-left: 1px;
   }
 
   .lamp-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: 7px;
+  }
+
+  .lamp-grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
   }
 
   .lamp {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 11px;
+    gap: 5px;
+    padding: 9px 9px;
     border-radius: 4px;
     background: var(--bg);
     border: 1px solid var(--rule);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 750;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--subtle);
     transition: all 160ms ease;
+    white-space: nowrap;
   }
 
   .lamp i {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     background: #c8c3b8;
     flex-shrink: 0;
@@ -580,19 +618,19 @@
       </div>
     </header>
 
-    <div class="reminder" id="reminder-bar">
-      <div class="reminder-msg" id="reminder-msg">Check your posture</div>
-      <div class="reminder-meta">Active Reminder · 60s TTL</div>
-    </div>
-
     <main class="body">
       <section class="rail">
         <div class="section-head">
-          <div class="label">Indicator Lamps</div>
+          <div class="label">Status &amp; Controls</div>
         </div>
-        <div class="lamp-panel">
-          <div class="lamp-grid" id="lamp-grid"></div>
+        <div class="reminder-box" id="reminder-box">
+          <div class="reminder-head">
+            <span>Reminder</span>
+            <span id="reminder-meta">Idle</span>
+          </div>
+          <div class="reminder-msg" id="reminder-msg">No active reminder</div>
         </div>
+        <div class="lamp-panel" id="lamp-panel"></div>
         <div class="meta-box">
           <div class="meta-row"><span>Display Mode</span><b id="meta-mode">STANDBY</b></div>
           <div class="meta-row"><span>Last Heartbeat</span><b id="meta-hb">—</b></div>
@@ -649,16 +687,33 @@
     "STANDBY":       { bg: "#52525b", led: "#52525b", pattern: "off" },
   };
 
-  const LAMPS = [
-    { key: "ringing",       label: "Ring",    color: "#ef4444" },
-    { key: "coffee",        label: "Coffee",  color: "#f97316" },
-    { key: "in_meeting",    label: "Meeting", color: "#a855f7" },
-    { key: "reminder",      label: "Remind",  color: "#38bdf8" },
-    { key: "cochlear",      label: "Cochlear", color: "#06b6d4" },
-    { key: "roger",         label: "Roger",    color: "#f8fafc" },
-    { key: "aux_relay",     label: "Relay 2", color: "#f8fafc" },
-    { key: "ble_connected", label: "BLE",     color: "#22c55e", health: true },
-    { key: "serial_alive",  label: "ANCS",    color: "#22c55e", health: true },
+  const LAMP_GROUPS = [
+    {
+      title: "Connections",
+      cols: 3,
+      items: [
+        { key: "ble_connected", label: "BLE",      color: "#22c55e", health: true },
+        { key: "serial_alive",  label: "ANCS",     color: "#22c55e", health: true },
+        { key: "cochlear",      label: "Cochlear", color: "#06b6d4" },
+      ],
+    },
+    {
+      title: "Signals",
+      cols: 3,
+      items: [
+        { key: "ringing",    label: "Ring",    color: "#ef4444" },
+        { key: "coffee",     label: "Coffee",  color: "#f97316" },
+        { key: "in_meeting", label: "Meeting", color: "#a855f7" },
+      ],
+    },
+    {
+      title: "Outputs",
+      cols: 2,
+      items: [
+        { key: "roger",     label: "Roger",   color: "#f8fafc" },
+        { key: "aux_relay", label: "Relay 2", color: "#f8fafc" },
+      ],
+    },
   ];
 
   const logs = [];
@@ -730,17 +785,21 @@
     document.getElementById("meta-hb").textContent = (state && state.last_heartbeat_ts) || "—";
 
     const reminderOn = Boolean(flags.reminder);
-    const reminderBar = document.getElementById("reminder-bar");
-    reminderBar.classList.toggle("active", reminderOn);
-    if (reminderOn) {
-      document.getElementById("reminder-msg").textContent =
-        (state && state.active_reminder) || "Check your posture";
-    }
+    const reminderBox = document.getElementById("reminder-box");
+    reminderBox.classList.toggle("active", reminderOn);
+    document.getElementById("reminder-meta").textContent = reminderOn ? "Active · 60s TTL" : "Idle";
+    document.getElementById("reminder-msg").textContent = reminderOn
+      ? ((state && state.active_reminder) || "Check your posture")
+      : "No active reminder";
 
-    document.getElementById("lamp-grid").innerHTML = LAMPS.map(l => {
-      const on = Boolean(flags[l.key]);
-      const cls = on ? "on" : (l.health ? "fault" : "");
-      return `<div class="lamp ${cls}" style="--lamp-color:${l.color}"><span>${esc(l.label)}</span><i></i></div>`;
+    document.getElementById("lamp-panel").innerHTML = LAMP_GROUPS.map(g => {
+      const gridCls = g.cols === 3 ? "lamp-grid cols-3" : "lamp-grid";
+      const lampsHtml = g.items.map(l => {
+        const on = Boolean(flags[l.key]);
+        const cls = on ? "on" : (l.health ? "fault" : "");
+        return `<div class="lamp ${cls}" style="--lamp-color:${l.color}"><span>${esc(l.label)}</span><i></i></div>`;
+      }).join("");
+      return `<div class="lamp-group"><div class="lamp-group-label">${esc(g.title)}</div><div class="${gridCls}">${lampsHtml}</div></div>`;
     }).join("");
 
     let unreadTotal = 0;
