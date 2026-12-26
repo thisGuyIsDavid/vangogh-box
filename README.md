@@ -10,7 +10,9 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
 - `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the read-only live web display (`GET /`, `GET /events` SSE, `GET /state`) and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
 - `pi/web/index.html` — Single self-contained, zero-dependency, read-only web dashboard for iPad/phone/browser viewing over Tailscale (mirrors `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated NeoPixel strip).
+- `pi/ancs_common.py` — Shared ANCS notification classifier (`classify_notification`), removal detector (`is_removal_event`), and `BoxState` update helper (`apply_ancs_notification`) reused by both ANCS backends.
 - `pi/serial_xiao.py` — `XiaoSerialReader` reading JSON-line ANCS/status/heartbeat events from a Seeed XIAO nRF52840 Sense over USB (`serial_asyncio`, 115200 baud), classifying incoming calls, missed calls, voicemails, unread texts, Apple Mail, Outlook, and Teams messages.
+- `pi/ancs_bluez.py` — `BluezAncsReader` native Raspberry Pi BlueZ/D-Bus (`dbus-fast`) ANCS consumer backend (selectable via `VANGOGH_ANCS_BACKEND=bluez`), advertising ANCS solicitation, rejecting Classic audio profile authorizations (A2DP/AVRCP/HFP/HSP), and streaming live notifications directly into `BoxState`.
 - `pi/pixels.py` — `PixelController` and `PixelConfig` driving NeoPixels on GPIO 18 via `rpi_ws281x`, with automatic dry-run fallback when hardware isn't available.
 - `pi/gpio_hall.py` — `HallSensorBridge` and `HallConfig` mapping a pull-up Hall-effect sensor on GPIO 27 (`gpiozero`, custom magnetic coffee coaster) into `coffee` on the UI thread.
 - `pi/gpio_meeting.py` — `MeetingButtonBridge` and `MeetingButtonConfig` toggling `in_meeting` on the UI thread from a pull-up push button on GPIO 4.
@@ -100,7 +102,11 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_LOCK_PIN` | `13` | BCM GPIO pin for keypad lock optocoupler (PC817) |
 | `VANGOGH_LOCK_PULSE_SEC` | `0.15` | Momentary pulse duration (seconds) for keypad lock |
 | `VANGOGH_DISABLE_KEYPAD` | `false` | Set `1`/`true`/`yes`/`on` to force keypad bridge dry-run |
-| `VANGOGH_XIAO_PORT` | Seeed by-id path | Override serial device path for XIAO |
+| `VANGOGH_ANCS_BACKEND` | `xiao` | ANCS backend selector: `xiao` (USB serial) or `bluez` (onboard Pi BLE via `dbus-fast`) |
+| `VANGOGH_XIAO_PORT` | Seeed by-id path | Override serial device path for XIAO (when backend is `xiao`) |
+| `VANGOGH_BLE_ADAPTER` | `hci0` | BlueZ adapter name (when backend is `bluez`) |
+| `VANGOGH_BLE_NAME` | `VanGogh-Box` | Advertised Bluetooth device name (when backend is `bluez`) |
+| `VANGOGH_BLE_MAC` | *(unset / any)* | Optional iPhone MAC filter (when backend is `bluez`) |
 
 ## Development & Operations
 

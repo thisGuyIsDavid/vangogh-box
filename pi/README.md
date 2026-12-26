@@ -82,17 +82,31 @@ Mode priority (highest to lowest):
   - `async pulse_lock() -> bool` — Fires a non-blocking momentary pulse (`pulse_sec`, default `0.15s`) to trigger the keypad's lock command, guarding against overlapping pulses.
   - `stop()` — Forces `lock_pin` LOW and closes the device.
 
+### `ancs_common.py`
+- `classify_notification(category_id, category, app_id) -> str | None`: Shared ANCS-to-`FLAG_SPECS` classifier (specific app IDs checked before generic category IDs).
+- `is_removal_event(payload, msg) -> bool`: Detects explicit notification removal events (`event_id` in `(2, "removed")` or `action == "removed"`).
+- `apply_ancs_notification(state, *, category_id, category, app_id, title="", subtitle="", preview="", alert_id=None, removed=False, wall_ts="") -> tuple[str | None, dict[str, bool]]`: Applies an ANCS event directly into `BoxState` (`record_notification`, `decrement_notification`, `upsert_alert`, `remove_alert`, or transient `ringing`) and returns `(flag_key, changed)`.
+
+### `ancs_bluez.py`
+- `BluezConfig(adapter="hci0", device_name="VanGogh-Box", target_mac=None, reconnect_delay=2.0, attr_timeout=5.0)`
+- `BluezAncsReader(state, config=None, on_flags_changed=None, on_log=None)`:
+  - Drop-in alternative to `XiaoSerialReader` (`start() -> asyncio.Task[None]`, `async stop()`), using `dbus-fast` on the system D-Bus against BlueZ (verified working on Debian 13 trixie, BlueZ `5.82`).
+  - Registers a BlueZ `Agent1` that auto-confirms pairing and rejects Classic audio profile authorizations (A2DP, AVRCP, HFP, HSP) in `AuthorizeService`, allowing `ControllerMode = dual` (visible in iOS Settings → Bluetooth) without routing call or media audio to the Pi.
+  - Subscribes to ANCS Notification Source & Data Source, requests attributes (`app_id`, `title`, `subtitle`, `message`) via Control Point, tracks active `uid -> flag_key` mappings for accurate removals, and updates `ble_connected` and `serial_alive` (used as generic ANCS bridge health so `pixels.py`, `api_server.py`, and `web/index.html` stay unchanged).
+  - Switchable at runtime via `VANGOGH_ANCS_BACKEND=bluez` (default remains `xiao`).
+
 ### `serial_xiao.py`
 - `XiaoSerialReader(state, port=DEFAULT_XIAO_PORT, baudrate=115200, reconnect_delay=1.5, on_flags_changed=None, on_log=None)`:
   - Reads JSON lines from the Seeed XIAO nRF52840 Sense with automatic reconnect.
   - Target XIAO heartbeat cadence: **30 seconds** (`HEARTBEAT_INTERVAL_SEC = 30.0`).
+  - Reuses `ancs_common.py` for classification, removal detection, and `BoxState` updates (re-exporting `_classify_notification` and `_is_removal_event` for compatibility).
   - `type == "status"` sets `ble_connected = (status == "CONNECTED")`.
   - `type == "heartbeat"` refreshes heartbeat timestamps and reconciles current phone state (fields may sit at top level or inside `"message"`):
     ```json
     {"type":"heartbeat","ble_connected":true,"ringing":false,"counts":{"unread_text":2,"missed_call":1,"voicemail":0,"apple_mail":1,"outlook_mail":3,"teams_msg":2}}
     ```
     Calls `state.sync_notifications(counts)` when `"counts"` is a dict, and applies optional boolean `"ble_connected"` / `"ringing"` updates.
-  - `type == "notification"` classifies ANCS payloads via `_classify_notification(...)` (specific app IDs checked before generic category IDs):
+  - `type == "notification"` classifies ANCS payloads via `classify_notification(...)` (specific app IDs checked before generic category IDs):
     - **Incoming Call** (`category_id == 1` or `"incoming call"` in `category`) → `ringing = True` (transient, 30s TTL).
     - **Missed Call** (`category_id in (2, 12)` or `"missed call"` in `category`) → `missed_call = True` (latched, count incremented).
     - **Voicemail** (`category_id == 3` or `"voicemail"` in `category` or `app_id`) → `voicemail = True` (latched, count incremented).

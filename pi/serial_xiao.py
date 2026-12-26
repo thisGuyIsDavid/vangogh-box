@@ -9,7 +9,12 @@ from typing import Any
 
 import serial_asyncio
 
-from state import BoxState, NOTIFICATION_KEYS
+from ancs_common import (
+    apply_ancs_notification,
+    classify_notification as _classify_notification,
+    is_removal_event as _is_removal_event,
+)
+from state import BoxState
 
 DEFAULT_XIAO_PORT = (
     "/dev/serial/by-id/usb-Seeed_Seeed_XIAO_nRF52840_Sense_C741E43E1BE6F237-if00"
@@ -19,51 +24,6 @@ HEARTBEAT_INTERVAL_SEC = 30.0
 
 OnFlagsChanged = Callable[[dict[str, bool]], None]
 OnSerialLog = Callable[[str], None]
-
-_SMS_APP_IDS = frozenset({"com.apple.mobilesms", "mobilesms", "messages"})
-
-
-def _classify_notification(
-    category_id: Any,
-    category: str,
-    app_id: str,
-) -> str | None:
-    """Map ANCS notification fields to a Van Gogh Box flag key."""
-    cat_lower = category.strip().lower()
-    app_lower = app_id.strip().lower()
-
-    if category_id == 1 or "incoming call" in cat_lower:
-        return "ringing"
-    if category_id in (2, 12) or "missed call" in cat_lower:
-        return "missed_call"
-    if category_id == 3 or "voicemail" in cat_lower or "voicemail" in app_lower:
-        return "voicemail"
-    if app_lower == "com.microsoft.skype.teams" or "teams" in app_lower:
-        return "teams_msg"
-    if app_lower == "com.microsoft.office.outlook" or "outlook" in app_lower:
-        return "outlook_mail"
-    if app_lower == "com.apple.mobilemail" or (
-        (category_id == 6 or "email" in cat_lower) and "outlook" not in app_lower
-    ):
-        return "apple_mail"
-    if (
-        app_lower in _SMS_APP_IDS
-        or "message" in cat_lower
-        or "sms" in cat_lower
-        or "text" in cat_lower
-        or (category_id == 4 and (not app_lower or "mobilesms" in app_lower))
-    ):
-        return "unread_text"
-    return None
-
-
-def _is_removal_event(payload: dict[str, Any], msg: dict[str, Any]) -> bool:
-    """Return True when an ANCS payload explicitly signals notification removal."""
-    event_id = payload.get("event_id", msg.get("event_id"))
-    action = str(payload.get("action", msg.get("action", ""))).strip().lower()
-    if isinstance(event_id, str) and event_id.strip().lower() == "removed":
-        return True
-    return event_id == 2 or action == "removed"
 
 
 class XiaoSerialReader:
@@ -209,27 +169,20 @@ class XiaoSerialReader:
             )
             alert_id = payload.get("alert_id", msg.get("alert_id"))
 
-            flag_key = _classify_notification(category_id, category, app_id)
             removed = _is_removal_event(payload, msg)
-            alert_key = str(alert_id) if alert_id is not None else f"{flag_key}:{title}:{wall_ts}"
-
-            if flag_key in NOTIFICATION_KEYS:
-                if removed:
-                    changed.update(self.state.decrement_notification(flag_key))
-                    if alert_id is not None and self.state.remove_alert(alert_key):
-                        changed.setdefault(flag_key, bool(self.state.flags.get(flag_key, False)))
-                else:
-                    changed.update(self.state.record_notification(flag_key))
-                    if self.state.upsert_alert(alert_key, flag_key, title, preview, wall_ts):
-                        changed.setdefault(flag_key, True)
-            elif flag_key == "ringing":
-                if removed:
-                    if alert_id is not None and self.state.remove_alert(alert_key):
-                        changed.setdefault("ringing", bool(self.state.flags.get("ringing", False)))
-                else:
-                    patch["ringing"] = True
-                    if self.state.upsert_alert(alert_key, flag_key, title, preview, wall_ts):
-                        changed.setdefault("ringing", True)
+            _flag_key, notif_changed = apply_ancs_notification(
+                self.state,
+                category_id=category_id,
+                category=category,
+                app_id=app_id,
+                title=title,
+                subtitle=subtitle,
+                preview=preview,
+                alert_id=alert_id,
+                removed=removed,
+                wall_ts=wall_ts,
+            )
+            changed.update(notif_changed)
 
             label = app_id or category or "ANCS"
             action_tag = "REMOVED " if removed else ""

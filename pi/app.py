@@ -13,6 +13,7 @@ from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.widgets import Footer, Header, Static
 
+from ancs_bluez import BluezAncsReader, BluezConfig
 from api_server import StateApiServer
 from gpio_controls import ControlsBridge, ControlsConfig
 from gpio_hall import HallConfig, HallSensorBridge
@@ -216,15 +217,32 @@ class VanGoghConsole(App):
             get_mode=lambda: self.pixels.current_mode,
         )
 
+        self.ancs_backend = (
+            os.environ.get("VANGOGH_ANCS_BACKEND", "xiao").strip().lower() or "xiao"
+        )
         self.xiao_port = os.environ.get("VANGOGH_XIAO_PORT") or None
-        xiao_kwargs: dict[str, Any] = {
-            "state": self.state,
-            "on_flags_changed": self._on_xiao_flags_changed,
-            "on_log": lambda msg: self._append_log("xiao", msg),
-        }
-        if self.xiao_port:
-            xiao_kwargs["port"] = self.xiao_port
-        self.xiao = XiaoSerialReader(**xiao_kwargs)
+        if self.ancs_backend == "bluez":
+            self.ancs: XiaoSerialReader | BluezAncsReader = BluezAncsReader(
+                state=self.state,
+                config=BluezConfig(
+                    adapter=os.environ.get("VANGOGH_BLE_ADAPTER", "hci0").strip() or "hci0",
+                    device_name=os.environ.get("VANGOGH_BLE_NAME", "VanGogh-Box").strip()
+                    or "VanGogh-Box",
+                    target_mac=os.environ.get("VANGOGH_BLE_MAC") or None,
+                ),
+                on_flags_changed=self._on_ancs_flags_changed,
+                on_log=lambda msg: self._append_log("bluez", msg),
+            )
+        else:
+            self.ancs_backend = "xiao"
+            xiao_kwargs: dict[str, Any] = {
+                "state": self.state,
+                "on_flags_changed": self._on_ancs_flags_changed,
+                "on_log": lambda msg: self._append_log("xiao", msg),
+            }
+            if self.xiao_port:
+                xiao_kwargs["port"] = self.xiao_port
+            self.ancs = XiaoSerialReader(**xiao_kwargs)
 
         self._main_thread_id: int | None = None
         self._shutting_down = False
@@ -250,7 +268,7 @@ class VanGoghConsole(App):
     async def on_mount(self) -> None:
         self._main_thread_id = threading.get_ident()
         self.pixels.start()
-        self.xiao.start()
+        self.ancs.start()
         hall_status = self.hall.start()
         meeting_status = self.meeting_btn.start()
         controls_status = self.controls.start()
@@ -275,7 +293,7 @@ class VanGoghConsole(App):
         auth_mode = "key-required" if self.api_key else "OPEN"
         self._write_feed_event(
             "boot",
-            f"Pixels: {self.pixels.backend} | Hall: {hall_status} | "
+            f"ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | Hall: {hall_status} | "
             f"Meeting: {meeting_status} | Controls: {controls_status} | "
             f"Relays: {relays_status} | Keypad: {keypad_status}",
         )
@@ -313,7 +331,7 @@ class VanGoghConsole(App):
             return
         self._shutting_down = True
         await self.api.stop()
-        await self.xiao.stop()
+        await self.ancs.stop()
         self.hall.stop()
         self.meeting_btn.stop()
         self.keypad.stop()
@@ -352,17 +370,17 @@ class VanGoghConsole(App):
             self.watchdog.touch(active_keys)
         self._sync_ui_and_pixels(changed)
 
-    def _on_xiao_flags_changed(self, changed: dict[str, bool]) -> None:
+    def _on_ancs_flags_changed(self, changed: dict[str, bool]) -> None:
         active_keys = [k for k, v in changed.items() if v]
         if active_keys:
             self.watchdog.touch(active_keys)
         if self._main_thread_id is not None and threading.get_ident() != self._main_thread_id:
             try:
-                self.call_from_thread(self._handle_local_change, "xiao", changed)
+                self.call_from_thread(self._handle_local_change, self.ancs_backend, changed)
             except Exception:
                 pass
         else:
-            self._handle_local_change("xiao", changed)
+            self._handle_local_change(self.ancs_backend, changed)
 
     def _on_hall_flags_changed(self, changed: dict[str, bool]) -> None:
         active_keys = [k for k, v in changed.items() if v]
