@@ -92,7 +92,7 @@ Mode priority (highest to lowest):
 - `BluezAncsReader(state, config=None, on_flags_changed=None, on_log=None)`:
   - Drop-in alternative to `XiaoSerialReader` (`start() -> asyncio.Task[None]`, `async stop()`), using `dbus-fast` on the system D-Bus against BlueZ (verified working on Debian 13 trixie, BlueZ `5.82`).
   - Registers a BlueZ `Agent1` that auto-confirms pairing and rejects Classic audio profile authorizations (A2DP, AVRCP, HFP, HSP) in `AuthorizeService`, allowing `ControllerMode = dual` (visible in iOS Settings → Bluetooth) without routing call or media audio to the Pi.
-  - Subscribes to ANCS Notification Source & Data Source, requests attributes (`app_id`, `title`, `subtitle`, `message`) via Control Point, tracks active `uid -> flag_key` mappings for accurate removals, and updates `ble_connected` and `serial_alive` (used as generic ANCS bridge health so `pixels.py`, `api_server.py`, and `web/index.html` stay unchanged).
+  - Subscribes to ANCS Notification Source & Data Source, requests attributes (`app_id`, `title`, `subtitle`, `message`) via Control Point, collects pre-existing active notifications (`EventFlagPreExisting`, `0x04`) replayed by iOS on initial subscribe (without triggering transient `ringing` on old calls), deduplicates active `uid` counts on modify/replay, tracks active `uid -> flag_key` mappings for accurate removals, and updates `ble_connected` and `serial_alive` (used as generic ANCS bridge health so `pixels.py`, `api_server.py`, and `web/index.html` stay unchanged).
   - Switchable at runtime via `VANGOGH_ANCS_BACKEND=bluez` (default remains `xiao`).
 
 ### `serial_xiao.py`
@@ -126,7 +126,7 @@ Mode priority (highest to lowest):
   - Supports read-only `GET /`, `GET /events` (SSE), and `GET /state` (open behind `tailscale0` `ufw`), plus HMAC-authenticated `POST /state` and `POST /action/lock` with `X-VanGogh-Key` and sanitized `X-VanGogh-Source`.
 
 ### `web/index.html`
-- Single static, read-only, zero-dependency HTML/CSS/JS display tailored for iPad/phone Safari (`apple-mobile-web-app-capable`). Connects to `/events` via `EventSource` with automatic reconnect and mirrors the Textual TUI layout (`#banner`, `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated 8-LED NeoPixel strip).
+- Single static, read-only, zero-dependency HTML/CSS/JS display tailored for the **8.3-inch iPad mini (A17 Pro)** in Safari (`apple-mobile-web-app-capable`, `1133×744` landscape & responsive portrait). Uses a warm, high-contrast Braun-inspired desk-instrument palette (paper `#f4f1ea`, ink `#161616`) with an oversized live clock, bold mode block, 8-LED NeoPixel strip mirror, active reminder banner, 8 physical-style indicator lamps, a 6-category unread counter row, and B-style stacked notification cards with an **Alerts / System Log** tab toggle. Connects to `/events` via `EventSource` with automatic reconnect.
 
 ### `reminders.py`
 - `ReminderSpec(key, message, interval_seconds, active_hours=None, enabled=True)`: Immutable definition for a recurring desk reminder (`active_hours` is `(start_hour, end_hour)` in 24-hour local time, e.g. `(7, 17)` for `7:00 AM–5:00 PM`).

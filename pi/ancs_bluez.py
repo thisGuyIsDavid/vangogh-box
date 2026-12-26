@@ -11,6 +11,7 @@ from typing import Any
 from ancs_common import (
     ANCS_CATEGORY_NAMES,
     apply_ancs_notification,
+    classify_notification,
 )
 from state import BoxState
 
@@ -83,6 +84,7 @@ _REJECTED_AUDIO_UUIDS = frozenset({
 _EVENT_ADDED = 0
 _EVENT_MODIFIED = 1
 _EVENT_REMOVED = 2
+_EVENT_FLAG_PREEXISTING = 0x04
 
 _CMD_GET_NOTIFICATION_ATTRIBUTES = 0
 _ATTR_APP_ID = 0
@@ -242,7 +244,7 @@ class BluezAncsReader:
         self._bus: Any = None
         self._active_uids: dict[int, tuple[int, str]] = {}
         self._attr_buf = bytearray()
-        self._pending_meta: dict[int, tuple[int, str]] = {}
+        self._pending_meta: dict[int, tuple[int, str, bool]] = {}
 
     def start(self) -> asyncio.Task[None]:
         if self._task is None or self._task.done():
@@ -555,7 +557,8 @@ class BluezAncsReader:
         parsed = parse_notification_source(raw)
         if parsed is None:
             return
-        event_id, _event_flags, category_id, _count, uid = parsed
+        event_id, event_flags, category_id, _count, uid = parsed
+        preexisting = bool(event_flags & _EVENT_FLAG_PREEXISTING)
         category = ANCS_CATEGORY_NAMES.get(category_id, "Other")
         wall_ts = datetime.now().strftime("%H:%M:%S")
         self.state.mark_heartbeat(time.monotonic(), wall_ts)
@@ -578,7 +581,7 @@ class BluezAncsReader:
             return
 
         if event_id in (_EVENT_ADDED, _EVENT_MODIFIED) and cp_path:
-            self._pending_meta[uid] = (category_id, wall_ts)
+            self._pending_meta[uid] = (category_id, wall_ts, preexisting)
             cmd = build_get_attributes_cmd(uid)
             try:
                 await self._call(
@@ -604,29 +607,44 @@ class BluezAncsReader:
                 return
             uid, attrs, consumed = result
             del self._attr_buf[:consumed]
-            category_id, wall_ts = self._pending_meta.pop(
+            category_id, wall_ts, preexisting = self._pending_meta.pop(
                 uid,
-                (0, datetime.now().strftime("%H:%M:%S")),
+                (0, datetime.now().strftime("%H:%M:%S"), False),
             )
             app_id = attrs.get(_ATTR_APP_ID, "")
             title = attrs.get(_ATTR_TITLE, "")
             subtitle = attrs.get(_ATTR_SUBTITLE, "")
             message = attrs.get(_ATTR_MESSAGE, "")
             category = ANCS_CATEGORY_NAMES.get(category_id, "Other")
+            flag_key = classify_notification(category_id, category, app_id)
 
+            # Don't strobe ringing for old call notifications replayed on initial connect.
+            if preexisting and flag_key == "ringing":
+                self._log(f"[BLUEZ REPLAY SKIP ringing] {title}".strip())
+                continue
+
+            already_active = uid in self._active_uids
             self._active_uids[uid] = (category_id, app_id)
-            _flag_key, changed = apply_ancs_notification(
-                self.state,
-                category_id=category_id,
-                category=category,
-                app_id=app_id,
-                title=title,
-                subtitle=subtitle,
-                preview=message or subtitle,
-                alert_id=uid,
-                removed=False,
-                wall_ts=wall_ts,
-            )
-            self._log(f"[BLUEZ {app_id or category}] {title}".strip())
+            if already_active:
+                changed: dict[str, bool] = {}
+                if flag_key and self.state.upsert_alert(
+                    uid, flag_key, title, message or subtitle, wall_ts
+                ):
+                    changed[flag_key] = bool(self.state.flags.get(flag_key, False))
+            else:
+                _flag_key, changed = apply_ancs_notification(
+                    self.state,
+                    category_id=category_id,
+                    category=category,
+                    app_id=app_id,
+                    title=title,
+                    subtitle=subtitle,
+                    preview=message or subtitle,
+                    alert_id=uid,
+                    removed=False,
+                    wall_ts=wall_ts,
+                )
+            tag = "REPLAY " if preexisting else ""
+            self._log(f"[BLUEZ {tag}{app_id or category}] {title}".strip())
             if changed:
                 self._notify_flags(changed)

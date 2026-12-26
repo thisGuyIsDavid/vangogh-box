@@ -1,508 +1,863 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Van Gogh Box">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Van Gogh Box" />
+<meta name="theme-color" content="#f4f1ea" />
 <title>Van Gogh Box</title>
 <style>
   :root {
-    --bg: #0f1117;
-    --panel: #161922;
-    --border-primary: #3b82f6;
-    --border-accent: #38bdf8;
-    --border-secondary: #64748b;
-    --text: #e2e8f0;
-    --dim: #64748b;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --bg: #f4f1ea;
+    --surface: #faf8f3;
+    --panel: #ebe6db;
+    --card: #fffdf9;
+    --ink: #161616;
+    --muted: #57534e;
+    --subtle: #78716c;
+    --rule: #d6d3cb;
+    --rule-soft: #e4dfd4;
+    --mode-bg: #52525b;
+    --led-color: #52525b;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
   }
+
   * { box-sizing: border-box; margin: 0; padding: 0; }
+
   html, body {
     height: 100%;
     background: var(--bg);
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: 13px;
-  }
-  body {
-    display: flex;
-    flex-direction: column;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
     overflow: hidden;
   }
 
+  .app {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding:
+      max(18px, env(safe-area-inset-top))
+      max(24px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom))
+      max(24px, env(safe-area-inset-left));
+  }
+
+  /* Header: Concept C Braun clock + mode block + 8-LED strip */
   .header {
     display: flex;
-    align-items: center;
-    gap: 12px;
-    background: #1e293b;
-    color: #f8fafc;
-    padding: 6px 14px;
-    font-size: 12px;
-    font-weight: 600;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    padding-bottom: 14px;
+    border-bottom: 2px solid var(--ink);
     flex-shrink: 0;
   }
-  .status-pill {
+
+  .clock-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .clock {
+    font-size: 66px;
+    font-weight: 700;
+    letter-spacing: -0.055em;
+    line-height: 0.88;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ampm {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--subtle);
+    text-transform: uppercase;
+  }
+
+  .subline {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .sep { color: var(--rule); }
+
+  .sse-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: #0f172a;
-    color: #94a3b8;
+    color: var(--subtle);
   }
-  .status-pill.live { color: #4ade80; }
-  .status-pill .dot {
-    width: 7px;
-    height: 7px;
+
+  .sse-dot {
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: #facc15;
+    background: #a8a29e;
   }
-  .status-pill.live .dot { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
-  .pixel-strip {
+
+  .sse-pill.live .sse-dot { background: #16a34a; }
+  .sse-pill.live { color: #15803d; }
+  .sse-pill.down .sse-dot { background: #dc2626; }
+  .sse-pill.down { color: #b91c1c; }
+
+  .mode-block {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 9px;
+    flex-shrink: 0;
+  }
+
+  .mode-tag {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    margin-left: auto;
+    gap: 9px;
+    padding: 9px 16px;
+    border-radius: 5px;
+    background: var(--mode-bg);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    transition: background 180ms ease;
   }
+
+  .leds {
+    display: flex;
+    gap: 5px;
+  }
+
   .led {
+    width: 19px;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--led-color);
+    transition: background 180ms ease, opacity 180ms ease;
+  }
+
+  .led.off {
+    background: #d6d3cb;
+    opacity: 0.7;
+  }
+
+  /* Reminder strip */
+  .reminder {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 18px;
+    border-radius: 6px;
+    background: #0284c7;
+    color: #fff;
+    flex-shrink: 0;
+  }
+
+  .reminder.active { display: flex; }
+
+  .reminder-msg {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .reminder-meta {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    opacity: 0.88;
+    white-space: nowrap;
+  }
+
+  /* Main body: compact lamp rail + B-style notification inbox */
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 292px 1fr;
+    gap: 20px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    min-height: 30px;
+  }
+
+  .label {
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--subtle);
+  }
+
+  /* Left rail: Physical-style indicator lamps */
+  .rail {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .lamp-panel {
+    background: var(--panel);
+    border: 1.5px solid var(--rule);
+    border-radius: 6px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .lamp-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .lamp {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 11px;
+    border-radius: 4px;
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    transition: all 160ms ease;
+  }
+
+  .lamp i {
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #0f172a;
-    border: 1px solid #334155;
-  }
-  @keyframes skyBreath {
-    0%, 100% { background: #1e3a5f; box-shadow: 0 0 2px #38bdf833; }
-    50%      { background: #38bdf8; box-shadow: 0 0 8px #38bdf8cc; }
-  }
-  @keyframes ringPulse {
-    0%, 100% { background: #ff8c00; box-shadow: 0 0 8px #ff8c00; }
-    50%      { background: #dc2626; box-shadow: 0 0 8px #ef4444; }
-  }
-  .led.sky { animation: skyBreath 2.4s ease-in-out infinite; border-color: #7dd3fc; }
-  .led.violet { background: #7e22ce; box-shadow: 0 0 6px #a855f7; border-color: #c084fc; }
-  .led.cyan-dot { background: #06b6d4; box-shadow: 0 0 6px #22d3ee; border-color: #67e8f9; }
-  .led.orange { background: #ff8c00; box-shadow: 0 0 6px #ff8c00; border-color: #fdba74; }
-  .led.red { animation: ringPulse 0.6s steps(2, end) infinite; border-color: #fca5a5; }
-  .led.green { background: #22c55e; box-shadow: 0 0 5px #22c55e; border-color: #86efac; }
-  .led.amber { background: #eab308; box-shadow: 0 0 5px #eab308; border-color: #fde047; }
-
-  .banner {
-    padding: 9px 14px;
-    font-weight: 700;
-    border: 2px solid #52525b;
-    background: #1e293b;
-    color: #a1a1aa;
-    white-space: nowrap;
-    overflow-x: auto;
+    background: #c8c3b8;
     flex-shrink: 0;
   }
-  .banner.mode-ringing   { background: #5c1010; border-color: #ff3b30; color: #fff5f5; }
-  .banner.mode-coffee    { background: #4d2600; border-color: #ff8c00; color: #fff7ed; }
-  .banner.mode-meeting   { background: #3b0764; border-color: #a855f7; color: #faf5ff; }
-  .banner.mode-reminder  { background: #0c4a6e; border-color: #38bdf8; color: #f0f9ff; }
-  .banner.mode-cochlear  { background: #083344; border-color: #22d3ee; color: #ecfeff; }
-  .banner.mode-connected { background: #0b3b1e; border-color: #22c55e; color: #f0fdf4; }
-  .banner.mode-serial    { background: #423104; border-color: #eab308; color: #fefce8; }
-  .banner.mode-standby   { background: #1e293b; border-color: #52525b; color: #a1a1aa; }
 
-  .count-bar {
+  .lamp.on {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #fff;
+  }
+
+  .lamp.on i {
+    background: var(--lamp-color, #22c55e);
+  }
+
+  .lamp.fault {
+    border-color: #dc2626;
+    color: #b91c1c;
+  }
+
+  .lamp.fault i {
+    background: #dc2626;
+  }
+
+  .meta-box {
+    margin-top: 12px;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .meta-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .meta-row b {
+    color: var(--ink);
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Right column: Concept B notifications layout in Concept C palette */
+  .inbox {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .tabs {
+    display: inline-flex;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: 650 11px/1 var(--font-sans);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 7px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+
+  .tab.active {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  /* Unread counter pill strip */
+  .pill-row {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
-    gap: 6px;
-    padding: 8px;
-    background: #11131a;
-    border-bottom: 1px solid #1e293b;
+    gap: 8px;
+    margin-bottom: 12px;
     flex-shrink: 0;
   }
-  .tile {
-    background: var(--panel);
-    border: 1px solid #262b38;
-    border-radius: 4px;
-    padding: 8px 4px;
-    text-align: center;
-  }
-  .tile .digits {
-    font-size: clamp(22px, 3.6vw, 34px);
-    font-weight: 800;
-    line-height: 1.05;
-    color: #475569;
-  }
-  .tile .label {
-    font-size: 11px;
-    margin-top: 3px;
-    letter-spacing: 0.05em;
-    color: #64748b;
-  }
-  .tile.active.cyan .digits, .tile.active.cyan .label { color: #22d3ee; }
-  .tile.active.yellow .digits, .tile.active.yellow .label { color: #facc15; }
-  .tile.active.blue .digits, .tile.active.blue .label { color: #60a5fa; }
-  .tile.active.magenta .digits, .tile.active.magenta .label { color: #e879f9; }
 
-  .main {
-    display: flex;
+  .count-pill {
+    background: var(--surface);
+    border: 1.5px solid var(--rule);
+    border-radius: 6px;
+    padding: 10px 8px;
+    text-align: center;
+    transition: all 160ms ease;
+  }
+
+  .count-pill.active {
+    background: var(--card);
+    border-color: var(--ink);
+  }
+
+  .count-pill.zero {
+    opacity: 0.45;
+  }
+
+  .count-num {
+    font-size: 28px;
+    font-weight: 750;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+  }
+
+  .count-name {
+    margin-top: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .count-name i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cat-color, #161616);
+    display: inline-block;
+  }
+
+  /* Stacked alert cards */
+  .panel-scroll {
     flex: 1;
     min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
   }
-  .left {
-    width: 300px;
-    flex-shrink: 0;
+
+  .feed {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    gap: 9px;
   }
-  .reminder-box {
-    position: relative;
-    padding: 14px 12px 12px;
-    border: 2px solid #52525b;
-    background: var(--panel);
-    color: #94a3b8;
-    min-height: 62px;
+
+  .alert-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+    padding: 13px 16px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1.5px solid var(--rule);
+    border-left: 4px solid var(--cat-color, var(--ink));
+  }
+
+  .avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 5px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    background: var(--cat-tint, #ebe6db);
+    color: var(--cat-color, var(--ink));
+  }
+
+  .alert-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .alert-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .alert-title-wrap {
     display: flex;
     align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .alert-name {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .alert-badge {
+    font-size: 10px;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: var(--cat-tint, #ebe6db);
+    color: var(--cat-color, var(--ink));
     flex-shrink: 0;
   }
-  .reminder-box .box-title {
-    position: absolute;
-    top: -9px;
-    left: 10px;
-    background: var(--bg);
-    padding: 0 5px;
+
+  .alert-time {
     font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    color: #94a3b8;
+    font-weight: 600;
+    color: var(--subtle);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
-  .reminder-box.active {
-    border-color: #38bdf8;
-    background: #0c4a6e;
-    color: #f0f9ff;
-    font-weight: 700;
+
+  .alert-preview {
+    margin-top: 4px;
     font-size: 14px;
+    line-height: 1.38;
+    color: var(--muted);
+    word-break: break-word;
   }
-  .reminder-box.active .box-title {
-    background: #0c4a6e;
-    color: #7dd3fc;
-  }
-  .flags {
-    flex: 1;
-    border: 2px solid var(--border-primary);
-    background: var(--panel);
-    padding: 6px;
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .right {
-    flex: 1;
+
+  .empty-state {
+    height: 100%;
+    min-height: 180px;
+    border: 1.5px dashed var(--rule);
+    border-radius: 6px;
     display: flex;
     flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-  }
-  .previews {
-    flex: 1;
-    border: 2px solid var(--border-accent);
-    background: var(--panel);
-    padding: 6px;
-    overflow-y: auto;
-    min-height: 120px;
-  }
-  .feed {
-    flex: 1;
-    border: 2px solid var(--border-secondary);
-    background: #0d1017;
-    padding: 8px 10px;
-    overflow-y: auto;
-    line-height: 1.5;
-    font-size: 12px;
-    min-height: 120px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--subtle);
+    background: var(--surface);
   }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th {
-    text-align: left;
-    color: #94a3b8;
-    border-bottom: 1px solid #262b38;
-    padding: 4px 6px;
+  .empty-state strong {
+    font-size: 15px;
     font-weight: 700;
+    color: var(--muted);
   }
-  td { padding: 3px 6px; vertical-align: top; }
-  .flags tr:nth-child(even) td { background: #1a1e2a; }
-  .flags tr.row-highlight td { background: #0c4a6e55; }
-  .empty-row { color: #64748b; padding: 10px 6px; font-style: italic; }
 
-  .feed-line .ts { color: #64748b; margin-right: 6px; }
-  .tag-reminder { color: #38bdf8; font-weight: 700; }
-  .tag-pixels   { color: #e879f9; font-weight: 700; }
-  .tag-xiao     { color: #22d3ee; font-weight: 700; }
-  .tag-api      { color: #4ade80; font-weight: 700; }
-  .tag-boot     { color: #60a5fa; font-weight: 700; }
-  .tag-hall     { color: #fb923c; font-weight: 700; }
-  .tag-meeting  { color: #c084fc; font-weight: 700; }
-  .tag-watchdog { color: #facc15; font-weight: 700; }
-  .tag-relays   { color: #f8fafc; font-weight: 700; }
-  .tag-keypad   { color: #fde047; font-weight: 700; }
-  .tag-err      { color: #f87171; font-weight: 700; }
+  .empty-state span {
+    font-size: 12px;
+  }
 
-  .c-dim { color: #64748b; }
-  .c-green { color: #4ade80; font-weight: 700; }
-  .c-red { color: #f87171; font-weight: 700; }
-  .c-orange { color: #ff8c00; font-weight: 700; }
-  .c-sky { color: #38bdf8; font-weight: 700; }
-  .c-purple { color: #c084fc; font-weight: 700; }
-  .c-cyan { color: #22d3ee; font-weight: 700; }
-  .c-blue { color: #60a5fa; font-weight: 700; }
-  .c-yellow { color: #facc15; font-weight: 700; }
-  .c-white { color: #f8fafc; font-weight: 700; }
+  /* System log tab */
+  .log-box {
+    background: var(--surface);
+    border: 1.5px solid var(--rule);
+    border-radius: 6px;
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
 
-  @media (max-width: 780px) {
-    body { overflow-y: auto; }
-    .count-bar { grid-template-columns: repeat(3, 1fr); }
-    .main { flex-direction: column; }
-    .left { width: 100%; }
+  .log-line {
+    display: flex;
+    gap: 10px;
+    border-bottom: 1px solid var(--rule-soft);
+    padding: 3px 0;
+  }
+
+  .log-line:last-child { border-bottom: none; }
+  .log-ts { color: var(--subtle); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .log-src { color: var(--ink); font-weight: 700; flex-shrink: 0; }
+  .log-msg { color: var(--muted); word-break: break-word; }
+
+  .hidden { display: none !important; }
+
+  /* Portrait iPad mini (744x1133) & narrow screens */
+  @media (max-width: 860px) {
+    html, body { overflow: auto; }
+    .app { height: auto; min-height: 100%; }
+    .clock { font-size: 52px; }
+    .body { grid-template-columns: 1fr; }
+    .lamp-grid { grid-template-columns: repeat(4, 1fr); }
+    .pill-row { grid-template-columns: repeat(3, 1fr); }
+    .panel-scroll { overflow: visible; }
   }
 </style>
 </head>
 <body>
-  <div class="header">
-    <span>Van Gogh Box</span>
-    <span id="conn-pill" class="status-pill"><span class="dot"></span><span id="conn-text">CONNECTING</span></span>
-    <span id="clock">--:--:--</span>
-    <div class="pixel-strip" id="leds" title="NeoPixel status (GPIO 18)"></div>
-  </div>
-
-  <div id="banner" class="banner mode-standby">VAN GOGH BOX  |  BOOTING</div>
-
-  <div id="count-bar" class="count-bar"></div>
-
-  <div class="main">
-    <div class="left">
-      <div id="reminder-box" class="reminder-box">
-        <span class="box-title">REMINDER</span>
-        <span id="reminder-text">No active reminder</span>
+  <div class="app">
+    <header class="header">
+      <div>
+        <div class="clock-row">
+          <div class="clock" id="clock">--:--</div>
+          <div class="ampm" id="ampm"></div>
+        </div>
+        <div class="subline">
+          <span id="date-str">---</span>
+          <span class="sep">·</span>
+          <span>Van Gogh Box</span>
+          <span class="sep">·</span>
+          <span>Last API: <span id="last-src">none</span></span>
+          <span class="sep">·</span>
+          <span class="sse-pill" id="sse-pill"><span class="sse-dot"></span><span id="sse-text">Connecting</span></span>
+        </div>
       </div>
-      <div class="flags">
-        <table>
-          <thead><tr><th>FLAG</th><th>STATE</th><th>TTL</th></tr></thead>
-          <tbody id="flag-rows"></tbody>
-        </table>
+
+      <div class="mode-block">
+        <div class="mode-tag" id="mode-tag">STANDBY</div>
+        <div class="leds" id="leds">
+          <span class="led off"></span><span class="led off"></span><span class="led off"></span><span class="led off"></span>
+          <span class="led off"></span><span class="led off"></span><span class="led off"></span><span class="led off"></span>
+        </div>
       </div>
+    </header>
+
+    <div class="reminder" id="reminder-bar">
+      <div class="reminder-msg" id="reminder-msg">Check your posture</div>
+      <div class="reminder-meta">Active Reminder · 60s TTL</div>
     </div>
 
-    <div class="right">
-      <div class="previews">
-        <table>
-          <thead><tr><th style="width:92px">TYPE</th><th style="width:165px">FROM</th><th>PREVIEW</th></tr></thead>
-          <tbody id="preview-rows"><tr><td colspan="3" class="empty-row">No active alerts</td></tr></tbody>
-        </table>
-      </div>
-      <div id="feed" class="feed"></div>
-    </div>
+    <main class="body">
+      <section class="rail">
+        <div class="section-head">
+          <div class="label">Indicator Lamps</div>
+        </div>
+        <div class="lamp-panel">
+          <div class="lamp-grid" id="lamp-grid"></div>
+        </div>
+        <div class="meta-box">
+          <div class="meta-row"><span>Display Mode</span><b id="meta-mode">STANDBY</b></div>
+          <div class="meta-row"><span>Last Heartbeat</span><b id="meta-hb">—</b></div>
+          <div class="meta-row"><span>Unread Total</span><b id="meta-unread">0</b></div>
+        </div>
+      </section>
+
+      <section class="inbox">
+        <div class="section-head">
+          <div class="label">Notifications</div>
+          <div class="tabs">
+            <button class="tab active" id="tab-alerts" type="button">Alerts (<span id="alert-count">0</span>)</button>
+            <button class="tab" id="tab-logs" type="button">System Log</button>
+          </div>
+        </div>
+
+        <div class="pill-row" id="pill-row"></div>
+
+        <div class="panel-scroll" id="alerts-panel">
+          <div class="feed" id="alerts-feed"></div>
+        </div>
+
+        <div class="panel-scroll hidden" id="logs-panel">
+          <div class="log-box" id="logs-box"></div>
+        </div>
+      </section>
+    </main>
   </div>
 
 <script>
-const FLAG_SPECS = [
-  ["ringing", "RINGING", "30s"],
-  ["coffee", "COFFEE", "120s"],
-  ["reminder", "REMINDER", "60s"],
-  ["in_meeting", "MEETING", "latch"],
-  ["cochlear", "COCHLEAR", "latch"],
-  ["aux_relay", "RELAY2", "latch"],
-  ["unread_text", "TEXT", "latch"],
-  ["missed_call", "MISSED", "latch"],
-  ["voicemail", "VOICEMAIL", "latch"],
-  ["apple_mail", "MAIL", "latch"],
-  ["outlook_mail", "OUTLOOK", "latch"],
-  ["teams_msg", "TEAMS", "latch"],
-  ["serial_alive", "XIAO", "latch"],
-  ["ble_connected", "BLE", "latch"],
-];
+(() => {
+  const MAX_LOGS = 120;
 
-const COUNT_TILES = [
-  ["unread_text", "TEXT", "cyan"],
-  ["missed_call", "MISSED", "yellow"],
-  ["voicemail", "VOICEMAIL", "yellow"],
-  ["apple_mail", "MAIL", "blue"],
-  ["outlook_mail", "OUTLOOK", "blue"],
-  ["teams_msg", "TEAMS", "magenta"],
-];
+  const CATEGORIES = [
+    { key: "unread_text",  short: "TEXT",    label: "Messages",  color: "#0284c7", tint: "rgba(2,132,199,0.12)" },
+    { key: "missed_call",  short: "MISSED",  label: "Missed",    color: "#a16207", tint: "rgba(202,138,4,0.14)" },
+    { key: "voicemail",    short: "VM",      label: "Voicemail", color: "#b45309", tint: "rgba(217,119,6,0.14)" },
+    { key: "apple_mail",   short: "MAIL",    label: "Mail",      color: "#1d4ed8", tint: "rgba(29,78,216,0.12)" },
+    { key: "outlook_mail", short: "OUTLOOK", label: "Outlook",   color: "#4338ca", tint: "rgba(67,56,202,0.12)" },
+    { key: "teams_msg",    short: "TEAMS",   label: "Teams",     color: "#a21caf", tint: "rgba(162,28,175,0.12)" },
+  ];
 
-const NOTIF_KEYS = new Set(COUNT_TILES.map(t => t[0]));
-const HEALTH_KEYS = new Set(["serial_alive", "ble_connected"]);
+  const CAT_BY_KEY = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));
+  CAT_BY_KEY.ringing = { key: "ringing", short: "CALL", label: "Call", color: "#dc2626", tint: "rgba(220,38,38,0.14)" };
 
-const FLAG_STYLES = {
-  ringing: "c-red",
-  coffee: "c-orange",
-  reminder: "c-sky",
-  in_meeting: "c-purple",
-  cochlear: "c-cyan",
-  aux_relay: "c-white",
-  unread_text: "c-cyan",
-  missed_call: "c-yellow",
-  voicemail: "c-yellow",
-  apple_mail: "c-blue",
-  outlook_mail: "c-blue",
-  teams_msg: "c-purple",
-  serial_alive: "c-green",
-  ble_connected: "c-green",
-};
+  const MODE_THEME = {
+    "ALERT:RINGING": { bg: "#dc2626", led: "#ef4444", pattern: "all" },
+    "ALERT:COFFEE":  { bg: "#c2410c", led: "#f97316", pattern: "all" },
+    "IN:MEETING":    { bg: "#7e22ce", led: "#a855f7", pattern: "all" },
+    "REMINDER":      { bg: "#0284c7", led: "#38bdf8", pattern: "all" },
+    "COCHLEAR:ON":   { bg: "#0e7490", led: "#06b6d4", pattern: "first" },
+    "CONNECTED":     { bg: "#15803d", led: "#22c55e", pattern: "all" },
+    "SERIAL:ONLY":   { bg: "#a16207", led: "#eab308", pattern: "all" },
+    "STANDBY":       { bg: "#52525b", led: "#52525b", pattern: "off" },
+  };
 
-const BANNER_CLASS = {
-  "ALERT:RINGING": "mode-ringing",
-  "ALERT:COFFEE": "mode-coffee",
-  "IN:MEETING": "mode-meeting",
-  "REMINDER": "mode-reminder",
-  "COCHLEAR:ON": "mode-cochlear",
-  "CONNECTED": "mode-connected",
-  "SERIAL:ONLY": "mode-serial",
-  "STANDBY": "mode-standby",
-};
+  const LAMPS = [
+    { key: "ringing",       label: "Ring",    color: "#ef4444" },
+    { key: "coffee",        label: "Coffee",  color: "#f97316" },
+    { key: "in_meeting",    label: "Meeting", color: "#a855f7" },
+    { key: "reminder",      label: "Remind",  color: "#38bdf8" },
+    { key: "cochlear",      label: "Roger",   color: "#06b6d4" },
+    { key: "aux_relay",     label: "Relay 2", color: "#f8fafc" },
+    { key: "ble_connected", label: "BLE",     color: "#22c55e", health: true },
+    { key: "serial_alive",  label: "ANCS",    color: "#22c55e", health: true },
+  ];
 
-function tagClass(src) {
-  const s = (src || "").toLowerCase();
-  if (s.includes("err")) return "tag-err";
-  if (s.startsWith("api")) return "tag-api";
-  if (s === "reminder") return "tag-reminder";
-  if (s === "pixels") return "tag-pixels";
-  if (s === "xiao") return "tag-xiao";
-  if (s === "hall") return "tag-hall";
-  if (s === "meeting") return "tag-meeting";
-  if (s === "watchdog") return "tag-watchdog";
-  if (s === "boot") return "tag-boot";
-  if (s === "relays") return "tag-relays";
-  if (s === "keypad") return "tag-keypad";
-  return "c-white";
-}
+  const logs = [];
+  let activeTab = "alerts";
 
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function renderState(mode, state) {
-  const flags = (state && state.flags) || state || {};
-  const counts = (state && state.notification_counts) || {};
-  const alerts = (state && state.active_alerts) || [];
-  const src = (state && state.last_api_source) || "none";
-
-  const banner = document.getElementById("banner");
-  banner.className = "banner " + (BANNER_CLASS[mode] || "mode-standby");
-  const bits = [`VAN GOGH BOX  |  ${mode}`, `LAST:${src}`];
-  for (const [k, label] of FLAG_SPECS) {
-    if (NOTIF_KEYS.has(k)) continue;
-    bits.push(`${label}=${flags[k] ? "YES" : "NO"}`);
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
-  banner.textContent = bits.join("  |  ");
 
-  const cbar = document.getElementById("count-bar");
-  cbar.innerHTML = COUNT_TILES.map(([k, label, color]) => {
-    const n = Number(counts[k] || 0);
-    const activeCls = n > 0 ? `active ${color}` : "";
-    return `<div class="tile ${activeCls}"><div class="digits">${n}</div><div class="label">${label}</div></div>`;
-  }).join("");
+  function initials(name) {
+    const clean = String(name || "").trim();
+    if (!clean) return "?";
+    const parts = clean.split(/\s+/).slice(0, 2);
+    return parts.map(p => (p[0] || "").toUpperCase()).join("") || "?";
+  }
 
-  const rbox = document.getElementById("reminder-box");
-  const rtxt = document.getElementById("reminder-text");
-  const remActive = Boolean(flags.reminder);
-  rbox.classList.toggle("active", remActive);
-  rtxt.textContent = remActive ? (state.active_reminder || "Check your posture") : "No active reminder";
+  function updateClock() {
+    const now = new Date();
+    const h24 = now.getHours();
+    const h12 = h24 % 12 || 12;
+    const m = String(now.getMinutes()).padStart(2, "0");
+    document.getElementById("clock").textContent = `${h12}:${m}`;
+    document.getElementById("ampm").textContent = h24 >= 12 ? "PM" : "AM";
+    document.getElementById("date-str").textContent = now.toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    });
+  }
 
-  const fbody = document.getElementById("flag-rows");
-  fbody.innerHTML = FLAG_SPECS.map(([k, label, ttl]) => {
-    const active = Boolean(flags[k]);
-    const hl = (k === "reminder" && active) ? " class=\"row-highlight\"" : "";
-    let text = active ? "YES" : "NO";
-    if (active && NOTIF_KEYS.has(k) && Number(counts[k] || 0) > 0) {
-      text = `YES (${counts[k]})`;
+  function setSseStatus(status) {
+    const pill = document.getElementById("sse-pill");
+    const text = document.getElementById("sse-text");
+    pill.classList.remove("live", "down");
+    if (status === "live") {
+      pill.classList.add("live");
+      text.textContent = "Live";
+    } else if (status === "down") {
+      pill.classList.add("down");
+      text.textContent = "Reconnecting";
+    } else {
+      text.textContent = "Connecting";
     }
-    const cls = active ? (FLAG_STYLES[k] || "c-white") : (HEALTH_KEYS.has(k) ? "c-red" : "c-dim");
-    return `<tr${hl}><td>${label}</td><td class="${cls}">${text}</td><td class="c-dim">${ttl}</td></tr>`;
-  }).join("");
+  }
 
-  const pbody = document.getElementById("preview-rows");
-  if (!alerts.length) {
-    pbody.innerHTML = `<tr><td colspan="3" class="empty-row">No active alerts</td></tr>`;
-  } else {
-    const newest = [...alerts].reverse();
-    pbody.innerHTML = newest.map(a => {
-      const cls = FLAG_STYLES[a.kind] || "c-white";
-      return `<tr><td class="${cls}">${escapeHtml(a.label || a.kind)}</td><td>${escapeHtml(a.name)}</td><td>${escapeHtml(a.preview)}</td></tr>`;
+  function renderState(mode, state) {
+    const safeMode = mode || "STANDBY";
+    const theme = MODE_THEME[safeMode] || MODE_THEME.STANDBY;
+    document.documentElement.style.setProperty("--mode-bg", theme.bg);
+    document.documentElement.style.setProperty("--led-color", theme.led);
+    document.getElementById("mode-tag").textContent = safeMode;
+    document.getElementById("meta-mode").textContent = safeMode;
+
+    const leds = document.getElementById("leds").children;
+    for (let i = 0; i < leds.length; i++) {
+      const lit = theme.pattern === "all" || (theme.pattern === "first" && i === 0);
+      leds[i].classList.toggle("off", !lit);
+    }
+
+    const flags = (state && state.flags) || {};
+    const counts = (state && state.notification_counts) || {};
+    const alerts = Array.isArray(state && state.active_alerts) ? [...state.active_alerts].reverse() : [];
+
+    document.getElementById("last-src").textContent = (state && state.last_api_source) || "none";
+    document.getElementById("meta-hb").textContent = (state && state.last_heartbeat_ts) || "—";
+
+    const reminderOn = Boolean(flags.reminder);
+    const reminderBar = document.getElementById("reminder-bar");
+    reminderBar.classList.toggle("active", reminderOn);
+    if (reminderOn) {
+      document.getElementById("reminder-msg").textContent =
+        (state && state.active_reminder) || "Check your posture";
+    }
+
+    document.getElementById("lamp-grid").innerHTML = LAMPS.map(l => {
+      const on = Boolean(flags[l.key]);
+      const cls = on ? "on" : (l.health ? "fault" : "");
+      return `<div class="lamp ${cls}" style="--lamp-color:${l.color}"><span>${esc(l.label)}</span><i></i></div>`;
     }).join("");
+
+    let unreadTotal = 0;
+    document.getElementById("pill-row").innerHTML = CATEGORIES.map(cat => {
+      const n = Number(counts[cat.key] || 0);
+      unreadTotal += n;
+      const cls = n > 0 ? "active" : "zero";
+      return `
+        <div class="count-pill ${cls}" style="--cat-color:${cat.color}">
+          <div class="count-num">${n}</div>
+          <div class="count-name"><i></i>${esc(cat.short)}</div>
+        </div>`;
+    }).join("");
+    document.getElementById("meta-unread").textContent = String(unreadTotal);
+    document.getElementById("alert-count").textContent = String(alerts.length);
+
+    const feed = document.getElementById("alerts-feed");
+    if (alerts.length === 0) {
+      feed.innerHTML = `
+        <div class="empty-state">
+          <strong>All clear</strong>
+          <span>Incoming iPhone notifications will appear here live.</span>
+        </div>`;
+    } else {
+      feed.innerHTML = alerts.map(a => {
+        const meta = CAT_BY_KEY[a.kind] || { label: a.label || "Alert", color: "#57534e", tint: "#ebe6db" };
+        const name = a.name || "(unknown)";
+        const preview = a.preview || "";
+        const ts = a.ts || "";
+        return `
+          <article class="alert-card" style="--cat-color:${meta.color};--cat-tint:${meta.tint}">
+            <div class="avatar">${esc(initials(name))}</div>
+            <div class="alert-body">
+              <div class="alert-head">
+                <div class="alert-title-wrap">
+                  <span class="alert-name">${esc(name)}</span>
+                  <span class="alert-badge">${esc(meta.label)}</span>
+                </div>
+                <span class="alert-time">${esc(ts)}</span>
+              </div>
+              ${preview ? `<div class="alert-preview">${esc(preview)}</div>` : ""}
+            </div>
+          </article>`;
+      }).join("");
+    }
   }
 
-  const leds = document.getElementById("leds");
-  let ledHtml = "";
-  for (let i = 0; i < 8; i++) {
-    let cls = "led";
-    if (mode === "ALERT:RINGING") cls += " red";
-    else if (mode === "ALERT:COFFEE") cls += " orange";
-    else if (mode === "IN:MEETING") cls += " violet";
-    else if (mode === "REMINDER") cls += " sky";
-    else if (mode === "COCHLEAR:ON" && i === 0) cls += " cyan-dot";
-    else if (mode === "CONNECTED") cls += " green";
-    else if (mode === "SERIAL:ONLY") cls += " amber";
-    ledHtml += `<span class="${cls}"></span>`;
+  function renderLogs() {
+    const box = document.getElementById("logs-box");
+    if (!logs.length) {
+      box.innerHTML = `<div class="log-line"><span class="log-msg">Waiting for events…</span></div>`;
+      return;
+    }
+    box.innerHTML = [...logs].reverse().map(e => `
+      <div class="log-line">
+        <span class="log-ts">${esc(e.ts || "")}</span>
+        <span class="log-src">[${esc(e.source || "sys")}]</span>
+        <span class="log-msg">${esc(e.message || "")}</span>
+      </div>`).join("");
   }
-  leds.innerHTML = ledHtml;
-}
 
-function appendLog(entry) {
-  const feed = document.getElementById("feed");
-  const div = document.createElement("div");
-  div.className = "feed-line";
-  const ts = escapeHtml(entry.ts || "");
-  const src = escapeHtml(entry.source || "sys");
-  const msg = escapeHtml(entry.message || "");
-  div.innerHTML = `<span class="ts">${ts}</span><span class="${tagClass(entry.source)}">[${src}]</span> ${msg}`;
-  feed.appendChild(div);
-  while (feed.children.length > 150) {
-    feed.removeChild(feed.firstChild);
+  function pushLog(entry) {
+    if (!entry) return;
+    logs.push(entry);
+    if (logs.length > MAX_LOGS) logs.splice(0, logs.length - MAX_LOGS);
+    if (activeTab === "logs") renderLogs();
   }
-  feed.scrollTop = feed.scrollHeight;
-}
 
-function setConnected(ok) {
-  const pill = document.getElementById("conn-pill");
-  const text = document.getElementById("conn-text");
-  pill.classList.toggle("live", ok);
-  text.textContent = ok ? "LIVE" : "RECONNECTING";
-}
+  function setTab(tab) {
+    activeTab = tab;
+    document.getElementById("tab-alerts").classList.toggle("active", tab === "alerts");
+    document.getElementById("tab-logs").classList.toggle("active", tab === "logs");
+    document.getElementById("alerts-panel").classList.toggle("hidden", tab !== "alerts");
+    document.getElementById("logs-panel").classList.toggle("hidden", tab !== "logs");
+    if (tab === "logs") renderLogs();
+  }
 
-function updateClock() {
-  document.getElementById("clock").textContent = new Date().toLocaleTimeString();
-}
-updateClock();
-setInterval(updateClock, 1000);
+  document.getElementById("tab-alerts").addEventListener("click", () => setTab("alerts"));
+  document.getElementById("tab-logs").addEventListener("click", () => setTab("logs"));
 
-function connect() {
-  const es = new EventSource("/events");
-  es.addEventListener("open", () => setConnected(true));
-  es.addEventListener("init", e => {
-    setConnected(true);
-    const data = JSON.parse(e.data);
-    renderState(data.mode, data.state);
-    const feed = document.getElementById("feed");
-    feed.innerHTML = "";
-    (data.logs || []).forEach(appendLog);
-  });
-  es.addEventListener("state", e => {
-    const data = JSON.parse(e.data);
-    renderState(data.mode, data.state);
-  });
-  es.addEventListener("log", e => {
-    appendLog(JSON.parse(e.data));
-  });
-  es.addEventListener("error", () => {
-    setConnected(false);
-  });
-}
+  function connect() {
+    setSseStatus("connecting");
+    const es = new EventSource("/events");
+    es.onopen = () => setSseStatus("live");
+    es.onerror = () => setSseStatus("down");
 
-connect();
+    es.addEventListener("init", ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        renderState(data.mode, data.state);
+        logs.length = 0;
+        if (Array.isArray(data.logs)) {
+          data.logs.slice(-MAX_LOGS).forEach(entry => logs.push(entry));
+        }
+        renderLogs();
+        setSseStatus("live");
+      } catch (_) {}
+    });
+
+    es.addEventListener("state", ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        renderState(data.mode, data.state);
+      } catch (_) {}
+    });
+
+    es.addEventListener("log", ev => {
+      try {
+        pushLog(JSON.parse(ev.data));
+      } catch (_) {}
+    });
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
+  renderLogs();
+  connect();
+})();
 </script>
 </body>
 </html>
