@@ -21,6 +21,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/gpio_relays.py` — `RelayBridge` and `RelayConfig` driving the 2-relay hobby board (active-low default on pull-up GPIOs 5 and 6): Relay 1 (`roger_pin=5`) mirrors `roger` for Roger base power, Relay 2 (`aux_pin=6`) mirrors `aux_relay`.
 - `pi/gpio_keypad.py` — `KeypadBridge` and `KeypadConfig` sending a momentary active-high pulse on GPIO 13 (via a PC817 DIP-4 optocoupler) to trigger the keypad `lock` command; GPIO 12 is reserved as a spare digital I/O communicator pin.
 - `pi/reminders.py` — `ReminderScheduler` and `ReminderSpec` driving recurring monotonic desk reminders (default: `posture` every `30m`, active `7:00 AM–5:00 PM` local time) into the transient `reminder` flag and `active_reminder` message.
+- `pi/sound_monitor.py` — `SoundMonitor` and `SoundConfig` reading local raw PCM from a USB mic via `arecord` (default `plughw:CARD=B100,DEV=0`, zero network/cloud audio) and logging adaptive room-noise spikes (log-only first pass for threshold tuning).
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
 - `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), `ReminderBox` (`reminder.py`, standalone reminder panel above `FlagRack` in the left column), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
@@ -111,6 +112,11 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_BLE_ADAPTER` | `hci0` | BlueZ adapter name (when backend is `bluez`) |
 | `VANGOGH_BLE_NAME` | `VanGogh-Box` | Advertised Bluetooth device name (when backend is `bluez`) |
 | `VANGOGH_BLE_MAC` | *(unset / any)* | Optional iPhone MAC filter (when backend is `bluez`) |
+| `VANGOGH_SOUND_DEVICE` | `plughw:CARD=B100,DEV=0` | ALSA capture device for local USB mic (`SoundMonitor`) |
+| `VANGOGH_SOUND_SPIKE_DB` | `15.0` | dB jump above rolling median noise floor to log a spike |
+| `VANGOGH_SOUND_MIN_DBFS` | `-22.0` | Minimum loudness (dBFS) required to log a spike |
+| `VANGOGH_SOUND_COOLDOWN_SEC` | `3.0` | Minimum seconds between consecutive spike log lines |
+| `VANGOGH_DISABLE_SOUND` | `false` | Set `1`/`true`/`yes`/`on` to disable `SoundMonitor` |
 
 ## Development & Operations
 

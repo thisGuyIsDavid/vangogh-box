@@ -136,6 +136,13 @@ Mode priority (highest to lowest):
   - `tick(now=None, local_dt=None) -> list[ReminderSpec]` — Returns any reminders whose interval has elapsed within `active_hours` and advances their next due time using `time.monotonic()`.
   - `reset_all(now=None)` — Reschedules all timers from `now`.
 
+### `sound_monitor.py`
+- `SoundConfig(device="plughw:CARD=B100,DEV=0", sample_rate=16000, chunk_sec=0.2, spike_db=15.0, min_dbfs=-22.0, cooldown_sec=3.0, baseline_window=25, reconnect_delay=10.0, dry_run=False)`
+- `SoundMonitor(config=None, on_log=None)`:
+  - Spawns `arecord -q -D <device> -f S16_LE -r <rate> -c 1 -t raw` and processes `0.2s` chunks fully locally in memory (zero internet/cloud traffic).
+  - Uses a rolling **median** noise floor (so brief spikes never drag the baseline up) and emits a log-only `[sound]` line whenever loudness exceeds both `min_dbfs` and `floor + spike_db` outside `cooldown_sec`.
+  - Gracefully retries if the USB mic is unplugged or unavailable, without affecting the rest of `VanGoghDaemon`.
+
 ### `watchdog.py`
 - `StateWatchdog`:
   - `touch(keys, now=None)` — Refreshes monotonic timestamp for transient keys in `FLAG_TTLS`.

@@ -19,6 +19,7 @@ from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
 from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
+from sound_monitor import SoundConfig, SoundMonitor
 from state import BoxState, FLAG_SPECS, yn
 from watchdog import StateWatchdog
 
@@ -114,6 +115,17 @@ class VanGoghDaemon:
                 dry_run=_env_bool("VANGOGH_DISABLE_KEYPAD", False),
             ),
             on_log=lambda msg: self._append_log("keypad", msg),
+        )
+        self.sound = SoundMonitor(
+            config=SoundConfig(
+                device=os.environ.get("VANGOGH_SOUND_DEVICE", "plughw:CARD=B100,DEV=0").strip()
+                or "plughw:CARD=B100,DEV=0",
+                spike_db=_env_float("VANGOGH_SOUND_SPIKE_DB", 15.0),
+                min_dbfs=_env_float("VANGOGH_SOUND_MIN_DBFS", -22.0),
+                cooldown_sec=_env_float("VANGOGH_SOUND_COOLDOWN_SEC", 3.0),
+                dry_run=_env_bool("VANGOGH_DISABLE_SOUND", False),
+            ),
+            on_log=lambda msg: self._append_log("sound", msg),
         )
 
         self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
@@ -284,6 +296,7 @@ class VanGoghDaemon:
         self.keypad.stop()
         self.relays.stop()
         self.controls.stop()
+        await self.sound.stop()
         await self.pixels.stop()
 
     async def run(self) -> int:
@@ -304,6 +317,7 @@ class VanGoghDaemon:
         controls_status = self.controls.start()
         relays_status = self.relays.start()
         keypad_status = self.keypad.start()
+        sound_status = self.sound.start()
 
         try:
             await self.api.start(host=self.api_host, port=self.api_port)
@@ -318,7 +332,7 @@ class VanGoghDaemon:
             "boot",
             f"Headless daemon | ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | "
             f"Hall: {hall_status} | Meeting: {meeting_status} | Controls: {controls_status} | "
-            f"Relays: {relays_status} | Keypad: {keypad_status}",
+            f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status}",
         )
         self._emit_event(
             "api",
