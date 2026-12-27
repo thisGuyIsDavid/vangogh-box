@@ -123,6 +123,31 @@
     flex-shrink: 0;
   }
 
+  .mode-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .refresh-btn {
+    border: 1.5px solid var(--rule);
+    background: var(--surface);
+    color: var(--muted);
+    font: 700 11px/1 var(--font-sans);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    padding: 9px 12px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+
+  .refresh-btn:active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #fff;
+  }
+
   .mode-tag {
     display: inline-flex;
     align-items: center;
@@ -770,7 +795,10 @@
       </div>
 
       <div class="mode-block">
-        <div class="mode-tag" id="mode-tag">STANDBY</div>
+        <div class="mode-row">
+          <button class="refresh-btn" id="refresh-btn" type="button" title="Refresh dashboard">↻ Refresh</button>
+          <div class="mode-tag" id="mode-tag">STANDBY</div>
+        </div>
         <div class="leds" id="leds">
           <span class="led off"></span><span class="led off"></span><span class="led off"></span><span class="led off"></span>
           <span class="led off"></span><span class="led off"></span><span class="led off"></span><span class="led off"></span>
@@ -1155,10 +1183,8 @@
       answerHtml = `<div class="quiz-answer"><div class="quiz-kicker">${esc(quizCard.answer_label)}</div>${inner}${note}</div>`;
     }
 
-    const st = quizCard.stats || {};
-    const statsLine = `Streak ${st.streak || 0} · Seen ${st.seen || 0}`;
     body.innerHTML = `
-      <div class="quiz-kicker">${esc(quizCard.prompt_label)} · ${esc(statsLine)}</div>
+      <div class="quiz-kicker">${esc(quizCard.prompt_label)}</div>
       ${promptHtml}
       ${answerHtml}`;
 
@@ -1244,6 +1270,10 @@
       } catch (_) {}
     });
   }
+
+  document.getElementById("refresh-btn").addEventListener("click", () => {
+    window.location.reload();
+  });
 
   updateClock();
   setInterval(updateClock, 1000);
