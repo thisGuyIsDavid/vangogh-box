@@ -151,6 +151,15 @@ Mode priority (highest to lowest):
   - `send_sync(...)` and `async send(...)` support `title`, `priority` (`-2` to `2`), `sound`, `url`, `url_title`, and emergency `retry`/`expire` parameters without ever logging credentials.
   - Directly runnable for smoke testing: `sudo python3 pi/pushover.py "Test from VanGogh Box"`.
 
+### `store.py`
+- `PERSISTED_FLAG_KEYS`: `("cochlear", "in_meeting", "roger", "aux_relay")`.
+- `StoreConfig(db_path="/var/lib/vangogh-box/state.db", retention_days=30, max_rows=10_000, dry_run=False)`
+- `StateStore(config=None, on_log=None)`:
+  - Stdlib `sqlite3` persistence using `PRAGMA journal_mode=WAL` and `PRAGMA synchronous=NORMAL` for low SD-card wear and safe live inspection while the daemon runs.
+  - `kv_state(key PRIMARY KEY, value, updated_at)` persists and restores only `PERSISTED_FLAG_KEYS` on daemon startup before initializing relays, pixels, or the web API.
+  - `events(id, ts, source, kind, summary, meta_json)` logs meaningful transitions (skipping noisy raw `[BLUEZ NS ...]` trace lines) and auto-prunes to at most **`retention_days` (30 days)** and **`max_rows` (10,000 rows)**.
+  - Falls back cleanly to disabled/dry-run mode if the DB directory cannot be opened.
+
 ### `watchdog.py`
 - `StateWatchdog`:
   - `touch(keys, now=None)` — Refreshes monotonic timestamp for transient keys in `FLAG_TTLS`.

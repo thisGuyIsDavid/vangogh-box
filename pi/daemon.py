@@ -22,6 +22,7 @@ from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
 from sound_monitor import SoundConfig, SoundMonitor
 from state import BoxState, FLAG_SPECS, yn
+from store import StateStore, StoreConfig
 from watchdog import StateWatchdog
 
 
@@ -59,6 +60,16 @@ class VanGoghDaemon:
         self.state = BoxState()
         self.watchdog = StateWatchdog()
         self.reminders = ReminderScheduler()
+        self.store = StateStore(
+            config=StoreConfig(
+                db_path=os.environ.get("VANGOGH_DB_PATH", "/var/lib/vangogh-box/state.db").strip()
+                or "/var/lib/vangogh-box/state.db",
+                retention_days=_env_int("VANGOGH_DB_RETENTION_DAYS", 30),
+                max_rows=_env_int("VANGOGH_DB_MAX_ROWS", 10_000),
+                dry_run=_env_bool("VANGOGH_DISABLE_DB", False),
+            ),
+            on_log=lambda msg: self._append_log("store", msg),
+        )
 
         self.pixels = PixelController(
             state=self.state,
@@ -190,6 +201,9 @@ class VanGoghDaemon:
         ts = datetime.now().strftime("%H:%M:%S")
         print(f"{ts} [{source}] {message}", flush=True)
         self.api.broadcast_event(source, message, ts=ts)
+        # Skip noisy raw BlueZ NS trace lines and internal store errors in SQLite history.
+        if source != "store" and not message.startswith("[BLUEZ NS "):
+            self.store.record_event(source=source, kind="log", summary=message)
 
     def _append_log(self, source: str, message: str) -> None:
         if self._main_thread_id is not None and threading.get_ident() != self._main_thread_id:
@@ -239,6 +253,8 @@ class VanGoghDaemon:
     def _sync_hardware_and_web(self, changed: dict[str, bool] | None = None) -> None:
         if self._shutting_down:
             return
+        if changed:
+            self.store.save_flags(changed)
         self.relays.sync_state()
         self.pixels.notify_flags_changed(changed)
         self.api.broadcast_state()
@@ -300,6 +316,7 @@ class VanGoghDaemon:
         self.controls.stop()
         await self.sound.stop()
         await self.pixels.stop()
+        self.store.close()
 
     async def run(self) -> int:
         self._loop = asyncio.get_running_loop()
@@ -311,6 +328,9 @@ class VanGoghDaemon:
                 self._loop.add_signal_handler(sig, self._request_signal_shutdown)
             except NotImplementedError:
                 pass
+
+        store_status = self.store.open()
+        restored = self.store.load_flags(self.state)
 
         self.pixels.start()
         self.ancs.start()
@@ -335,8 +355,11 @@ class VanGoghDaemon:
             f"Headless daemon | ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | "
             f"Hall: {hall_status} | Meeting: {meeting_status} | Controls: {controls_status} | "
             f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status} | "
-            f"Pushover: {self.pushover.status}",
+            f"Pushover: {self.pushover.status} | Store: {store_status}",
         )
+        if restored:
+            summary = ", ".join(f"{k}={yn(v)}" for k, v in restored.items())
+            self._emit_event("store", f"Restored -> {summary}")
         self._emit_event(
             "api",
             f"Listening on {self.api_host}:{self.api_port} ({auth_mode}) | flags=[{flags_tracked}]",

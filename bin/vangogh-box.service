@@ -9,6 +9,7 @@ WorkingDirectory=/home/pi/vangogh-box/pi
 Environment=PYTHONPATH=/home/pi/vangogh-box/pi
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-/etc/vangogh-box/env
+StateDirectory=vangogh-box
 ExecStart=/home/pi/vangogh-box/venv/bin/python /home/pi/vangogh-box/pi/daemon.py
 Restart=on-failure
 RestartSec=3
