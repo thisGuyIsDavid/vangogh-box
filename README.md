@@ -45,11 +45,12 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 | `voicemail` | `VOICEMAIL` | `False` | Latch (no TTL) | XIAO ANCS voicemail events, HTTP API |
 | `apple_mail` | `MAIL` | `False` | Latch (no TTL) | XIAO ANCS Apple Mail events, HTTP API |
 | `outlook_mail` | `OUTLOOK` | `False` | Latch (no TTL) | XIAO ANCS Outlook email events, HTTP API |
-| `teams_msg` | `TEAMS` | `False` | Latch (no TTL) | XIAO ANCS Teams message events, HTTP API |
+| `teams_msg` | `TEAMS` | `False` | Latch (no TTL) | XIAO/BlueZ ANCS Teams message events, HTTP API |
+| `google_chat` | `GCHAT` | `False` | Latch (no TTL) | ANCS Google Chat events (`com.google.Dynamite`), HTTP API |
 | `serial_alive` | `XIAO` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 | `ble_connected` | `BLE` | `False` | Latch (no TTL) | `XiaoSerialReader` |
 
-`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival/current counts for `unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, and `teams_msg`, shown in `FlagRack` as `YES (N)` when active; 30-second XIAO `heartbeat` snapshots reconcile these counts against the phone's current alerts via `sync_notifications()`. `BoxState.active_alerts` stores active ANCS alert previews (`id`, `kind`, `label`, `name`, `preview`, `ts`) displayed in `PreviewBox` and included in `GET /state`.
+`BoxState.serial_alive` is a property backed by `BoxState.flags["serial_alive"]`, so direct reads/writes in `XiaoSerialReader` stay synchronized with `FlagRack`, `PixelController`, and `GET /state`. `BoxState.mark_heartbeat(mono_ts, wall_ts=None)` updates `last_heartbeat_mono`, `last_heartbeat_ts`, and sets `serial_alive` to `True`. `BoxState.notification_counts` tracks per-category arrival/current counts for `unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, `teams_msg`, and `google_chat`, shown in `FlagRack` as `YES (N)` when active; 30-second XIAO `heartbeat` snapshots reconcile these counts against the phone's current alerts via `sync_notifications()`. `BoxState.active_alerts` stores active ANCS alert previews (`id`, `kind`, `label`, `name`, `preview`, `ts`) displayed in `PreviewBox` and included in `GET /state`.
 
 ## HTTP State API (`pi/api_server.py`)
 
@@ -143,7 +144,7 @@ Full-screen sizing in `bin/dev-tmux.sh`:
 - `c` — Clear the event feed log
 - `r` — Reset all transient flags (those with a TTL in `FLAG_SPECS`)
 - `a` — Acknowledge/dismiss the active reminder (resets `reminder` and clears `active_reminder`)
-- `u` — Clear unread notification flags (`unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, `teams_msg`) and reset their counts to `0`
+- `u` — Clear unread notification flags (`unread_text`, `missed_call`, `voicemail`, `apple_mail`, `outlook_mail`, `teams_msg`, `google_chat`) and reset their counts to `0`
 
 ## Repository Hygiene
 

@@ -32,6 +32,7 @@ FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec("apple_mail", "MAIL", default=False, ttl_seconds=None),
     FlagSpec("outlook_mail", "OUTLOOK", default=False, ttl_seconds=None),
     FlagSpec("teams_msg", "TEAMS", default=False, ttl_seconds=None),
+    FlagSpec("google_chat", "GCHAT", default=False, ttl_seconds=None),
     FlagSpec("serial_alive", "XIAO", default=False, ttl_seconds=None),
     FlagSpec("ble_connected", "BLE", default=False, ttl_seconds=None),
 )
@@ -50,6 +51,7 @@ NOTIFICATION_KEYS: tuple[str, ...] = (
     "apple_mail",
     "outlook_mail",
     "teams_msg",
+    "google_chat",
 )
 
 

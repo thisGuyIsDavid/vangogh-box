@@ -40,6 +40,8 @@ def classify_notification(
         return "voicemail"
     if app_lower == "com.microsoft.skype.teams" or "teams" in app_lower:
         return "teams_msg"
+    if app_lower == "com.google.dynamite" or "dynamite" in app_lower:
+        return "google_chat"
     if app_lower == "com.microsoft.office.outlook" or "outlook" in app_lower:
         return "outlook_mail"
     if app_lower == "com.apple.mobilemail" or (

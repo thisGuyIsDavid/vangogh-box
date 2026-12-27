@@ -8,7 +8,7 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
 - `yn(value: bool) -> str`: Formats booleans as `"YES"` / `"NO"`.
 - `FlagSpec(key, label, default=False, ttl_seconds=None)`: Immutable metadata record for each tracked flag.
 - `FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`: Central registry used by `BoxState`, `StateWatchdog`, `FlagRack`, and `VanGoghConsole`.
-- `NOTIFICATION_KEYS`: `("unread_text", "missed_call", "voicemail", "apple_mail", "outlook_mail", "teams_msg")`.
+- `NOTIFICATION_KEYS`: `("unread_text", "missed_call", "voicemail", "apple_mail", "outlook_mail", "teams_msg", "google_chat")`.
 - `BoxState`:
   - `flags: dict[str, bool]` — Canonical state map.
   - `notification_counts: dict[str, int]` — Arrival/current counts for all keys in `NOTIFICATION_KEYS`.
@@ -111,6 +111,7 @@ Mode priority (highest to lowest):
     - **Missed Call** (`category_id in (2, 12)` or `"missed call"` in `category`) → `missed_call = True` (latched, count incremented).
     - **Voicemail** (`category_id == 3` or `"voicemail"` in `category` or `app_id`) → `voicemail = True` (latched, count incremented).
     - **Teams Message** (`com.microsoft.skype.teams` or `"teams"` in `app_id`) → `teams_msg = True` (latched, count incremented).
+    - **Google Chat** (`com.google.Dynamite` or `"dynamite"` in `app_id`) → `google_chat = True` (latched, count incremented).
     - **Outlook Email** (`com.microsoft.Office.Outlook` or `"outlook"` in `app_id`) → `outlook_mail = True` (latched, count incremented).
     - **Apple Mail** (`com.apple.mobilemail`, or `category_id == 6` / `"email"` in `category` without an Outlook hint) → `apple_mail = True` (latched, count incremented).
     - **Unread Text** (`app_id` in `com.apple.MobileSMS` / `mobilesms` / `messages`, or `"message"`/`"sms"`/`"text"` in `category`, or `category_id == 4` with no non-SMS app hint) → `unread_text = True` (latched, count incremented).

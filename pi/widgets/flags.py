@@ -21,6 +21,7 @@ _ACTIVE_STYLES: dict[str, str] = {
     "apple_mail": "bold bright_blue",
     "outlook_mail": "bold bright_blue",
     "teams_msg": "bold bright_magenta",
+    "google_chat": "bold bright_green",
     "serial_alive": "bold bright_green",
     "ble_connected": "bold bright_green",
 }

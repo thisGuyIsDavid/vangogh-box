@@ -13,6 +13,7 @@ _TILE_COLOR_CLASSES: dict[str, str] = {
     "apple_mail": "tone-blue",
     "outlook_mail": "tone-blue",
     "teams_msg": "tone-magenta",
+    "google_chat": "tone-green",
 }
 
 
@@ -70,6 +71,12 @@ class CountBar(Horizontal):
     }
     CountBar .count-tile.active.tone-magenta .count-label {
         color: #f5d0fe;
+    }
+    CountBar .count-tile.active.tone-green .count-digits {
+        color: #34d399;
+    }
+    CountBar .count-tile.active.tone-green .count-label {
+        color: #a7f3d0;
     }
     """
 

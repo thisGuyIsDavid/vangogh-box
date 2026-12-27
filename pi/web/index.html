@@ -378,7 +378,7 @@
   /* Unread counter pill strip */
   .pill-row {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(7, 1fr);
     gap: 8px;
     margin-bottom: 12px;
     flex-shrink: 0;
@@ -671,6 +671,7 @@
     { key: "apple_mail",   short: "MAIL",    label: "Mail",      color: "#1d4ed8", tint: "rgba(29,78,216,0.12)" },
     { key: "outlook_mail", short: "OUTLOOK", label: "Outlook",   color: "#4338ca", tint: "rgba(67,56,202,0.12)" },
     { key: "teams_msg",    short: "TEAMS",   label: "Teams",     color: "#a21caf", tint: "rgba(162,28,175,0.12)" },
+    { key: "google_chat",  short: "GCHAT",   label: "Chat",      color: "#059669", tint: "rgba(5,150,105,0.12)" },
   ];
 
   const CAT_BY_KEY = Object.fromEntries(CATEGORIES.map(c => [c.key, c]));

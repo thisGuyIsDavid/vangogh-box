@@ -13,6 +13,7 @@ _TYPE_STYLES: dict[str, str] = {
     "apple_mail": "bold bright_blue",
     "outlook_mail": "bold bright_blue",
     "teams_msg": "bold bright_magenta",
+    "google_chat": "bold bright_green",
 }
 
 
