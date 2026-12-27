@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import parse_qs, unquote
 
 from state import BoxState
 
@@ -19,16 +20,25 @@ _SOURCE_CLEAN_RE = re.compile(r"[^A-Za-z0-9._:-]+")
 _MAX_BODY_BYTES = 16_384
 _RECENT_EVENTS_MAX = 60
 _SSE_KEEPALIVE_SEC = 20.0
+_MEDIA_CHUNK_BYTES = 65_536
 _WEB_INDEX_PATH = Path(__file__).resolve().parent / "web" / "index.html"
+
+_MEDIA_MIME = {
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
 
 _STATUS_TEXT = {
     200: "OK",
+    206: "Partial Content",
     400: "Bad Request",
     401: "Unauthorized",
     404: "Not Found",
     408: "Request Timeout",
     409: "Conflict",
     413: "Payload Too Large",
+    416: "Range Not Satisfiable",
     500: "Internal Server Error",
 }
 
@@ -66,6 +76,7 @@ class StateApiServer:
         api_key: str | None = None,
         on_lock_action: OnLockAction | None = None,
         get_mode: GetMode | None = None,
+        quiz: Any = None,
     ) -> None:
         self.state = state
         self.on_flags_changed = on_flags_changed
@@ -73,6 +84,7 @@ class StateApiServer:
         self.api_key = api_key
         self.on_lock_action = on_lock_action
         self.get_mode = get_mode
+        self.quiz = quiz
         self._server: asyncio.AbstractServer | None = None
         self._sse_clients: set[asyncio.StreamWriter] = set()
         self._recent_events: deque[dict[str, str]] = deque(maxlen=_RECENT_EVENTS_MAX)
@@ -202,6 +214,75 @@ class StateApiServer:
         writer.write(headers + html_bytes)
         await writer.drain()
 
+    async def _send_media(
+        self,
+        writer: asyncio.StreamWriter,
+        media_path: Path,
+        range_header: str | None = None,
+    ) -> None:
+        file_size = media_path.stat().st_size
+        mime = _MEDIA_MIME.get(media_path.suffix.lower(), "application/octet-stream")
+        start = 0
+        end = file_size - 1
+        status = 200
+
+        if range_header and range_header.lower().startswith("bytes="):
+            spec = range_header[6:].split(",", 1)[0].strip()
+            if "-" in spec:
+                raw_start, raw_end = spec.split("-", 1)
+                try:
+                    if raw_start == "" and raw_end != "":
+                        suffix = int(raw_end)
+                        if suffix <= 0:
+                            raise ValueError("invalid suffix")
+                        start = max(0, file_size - suffix)
+                    else:
+                        start = int(raw_start) if raw_start else 0
+                        end = int(raw_end) if raw_end else file_size - 1
+                    if start < 0 or start >= file_size or end < start:
+                        headers = (
+                            "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                            f"Content-Range: bytes */{file_size}\r\n"
+                            "Content-Length: 0\r\n"
+                            "Connection: close\r\n"
+                            "\r\n"
+                        ).encode("latin-1")
+                        writer.write(headers)
+                        await writer.drain()
+                        return
+                    end = min(end, file_size - 1)
+                    status = 206
+                except ValueError:
+                    start = 0
+                    end = file_size - 1
+                    status = 200
+
+        content_length = max(0, end - start + 1)
+        reason = _STATUS_TEXT.get(status, "OK")
+        header_lines = [
+            f"HTTP/1.1 {status} {reason}",
+            f"Content-Type: {mime}",
+            "Accept-Ranges: bytes",
+            "Cache-Control: private, max-age=3600",
+            f"Content-Length: {content_length}",
+        ]
+        if status == 206:
+            header_lines.append(f"Content-Range: bytes {start}-{end}/{file_size}")
+        header_lines.append("Connection: close")
+        writer.write(("\r\n".join(header_lines) + "\r\n\r\n").encode("latin-1"))
+        await writer.drain()
+
+        remaining = content_length
+        with media_path.open("rb") as fh:
+            fh.seek(start)
+            while remaining > 0:
+                chunk = fh.read(min(_MEDIA_CHUNK_BYTES, remaining))
+                if not chunk:
+                    break
+                writer.write(chunk)
+                await writer.drain()
+                remaining -= len(chunk)
+
     async def _handle_sse(self, writer: asyncio.StreamWriter) -> None:
         headers = (
             "HTTP/1.1 200 OK\r\n"
@@ -256,7 +337,13 @@ class StateApiServer:
                 return
 
             method = parts[0].upper()
-            path = parts[1].split("?", 1)[0]
+            raw_target = parts[1]
+            if "?" in raw_target:
+                path, query_str = raw_target.split("?", 1)
+                query = parse_qs(query_str, keep_blank_values=False)
+            else:
+                path = raw_target
+                query = {}
 
             headers: dict[str, str] = {}
             while True:
@@ -289,6 +376,79 @@ class StateApiServer:
                     200,
                     {"ok": True, "mode": self._current_mode(), "state": snapshot},
                 )
+                return
+
+            # Quiz routes stay open behind the tailscale0 ufw rule for one-tap iPad use.
+            if method == "GET" and path == "/quiz/decks":
+                if self.quiz is None:
+                    await self._send_json(writer, 404, {"error": "quiz_unavailable"})
+                    return
+                await self._send_json(writer, 200, {"ok": True, "decks": self.quiz.list_decks()})
+                return
+
+            if method == "GET" and path == "/quiz/next":
+                if self.quiz is None:
+                    await self._send_json(writer, 404, {"error": "quiz_unavailable"})
+                    return
+                deck_id = (query.get("deck") or ["nato"])[0]
+                mode = (query.get("mode") or ["forward"])[0]
+                exclude = (query.get("exclude") or [None])[0]
+                card = self.quiz.next_card(deck_id, mode=mode, exclude_id=exclude)
+                if card is None:
+                    await self._send_json(writer, 404, {"error": "no_cards_available"})
+                    return
+                await self._send_json(writer, 200, {"ok": True, "card": card})
+                return
+
+            if method == "GET" and path.startswith("/quiz/media/"):
+                if self.quiz is None:
+                    await self._send_json(writer, 404, {"error": "quiz_unavailable"})
+                    return
+                filename = unquote(path[len("/quiz/media/") :])
+                media_path = self.quiz.resolve_media_path(filename)
+                if media_path is None:
+                    await self._send_json(writer, 404, {"error": "media_not_found"})
+                    return
+                await self._send_media(writer, media_path, headers.get("range"))
+                return
+
+            if method == "POST" and path == "/quiz/answer":
+                if self.quiz is None:
+                    await self._send_json(writer, 404, {"error": "quiz_unavailable"})
+                    return
+                content_length_raw = headers.get("content-length", "0")
+                try:
+                    content_length = int(content_length_raw)
+                except ValueError:
+                    await self._send_json(writer, 400, {"error": "invalid_content_length"})
+                    return
+                if content_length < 0 or content_length > _MAX_BODY_BYTES:
+                    await self._send_json(writer, 413, {"error": "payload_too_large"})
+                    return
+                body = (
+                    await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
+                    if content_length
+                    else b"{}"
+                )
+                try:
+                    payload = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    await self._send_json(writer, 400, {"error": "invalid_json"})
+                    return
+                if not isinstance(payload, dict):
+                    await self._send_json(writer, 400, {"error": "json_object_required"})
+                    return
+                deck_id = str(payload.get("deck", "")).strip()
+                item_id = str(payload.get("item_id", "")).strip()
+                is_correct = payload.get("correct")
+                if not deck_id or not item_id or not isinstance(is_correct, bool):
+                    await self._send_json(writer, 400, {"error": "invalid_answer_payload"})
+                    return
+                result = self.quiz.answer(deck_id, item_id, is_correct)
+                if result is None:
+                    await self._send_json(writer, 404, {"error": "unknown_deck_or_item"})
+                    return
+                await self._send_json(writer, 200, {"ok": True, **result})
                 return
 
             # All mutating POST routes enforce HMAC X-VanGogh-Key when configured.

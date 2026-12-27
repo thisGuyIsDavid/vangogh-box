@@ -576,6 +576,166 @@
   .log-src { color: var(--ink); font-weight: 700; flex-shrink: 0; }
   .log-msg { color: var(--muted); word-break: break-word; }
 
+  /* Quiz tab */
+  .quiz-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .quiz-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    flex-shrink: 0;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: 650 11px/1 var(--font-sans);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 7px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+
+  .seg button.active {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  .quiz-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--subtle);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .quiz-card {
+    flex: 1;
+    min-height: 220px;
+    background: var(--card);
+    border: 1.5px solid var(--rule);
+    border-radius: 8px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    text-align: center;
+  }
+
+  .quiz-kicker {
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--subtle);
+  }
+
+  .quiz-msg {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .quiz-prompt {
+    font-size: 56px;
+    font-weight: 750;
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+    color: var(--ink);
+  }
+
+  .quiz-video {
+    width: 100%;
+    max-width: 440px;
+    max-height: 260px;
+    border-radius: 6px;
+    background: #161616;
+    border: 1px solid var(--rule);
+  }
+
+  .quiz-answer {
+    width: 100%;
+    max-width: 460px;
+    border-top: 1px solid var(--rule-soft);
+    padding-top: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .quiz-answer-text {
+    font-size: 32px;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+
+  .quiz-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .qbtn {
+    border: 1.5px solid var(--rule);
+    background: var(--surface);
+    color: var(--ink);
+    font: 700 13px/1 var(--font-sans);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 13px 24px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 140ms ease;
+    min-width: 140px;
+  }
+
+  .qbtn.primary {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #fff;
+  }
+
+  .qbtn.wrong {
+    background: rgba(220, 38, 38, 0.1);
+    border-color: #dc2626;
+    color: #b91c1c;
+  }
+
+  .qbtn.right {
+    background: rgba(22, 163, 74, 0.12);
+    border-color: #16a34a;
+    color: #15803d;
+  }
+
   .hidden { display: none !important; }
 
   /* Portrait iPad mini (744x1133) & narrow screens */
@@ -644,6 +804,7 @@
           <div class="tabs">
             <button class="tab active" id="tab-alerts" type="button">Alerts (<span id="alert-count">0</span>)</button>
             <button class="tab" id="tab-logs" type="button">System Log</button>
+            <button class="tab" id="tab-quiz" type="button">Quiz</button>
           </div>
         </div>
 
@@ -655,6 +816,27 @@
 
         <div class="panel-scroll hidden" id="logs-panel">
           <div class="log-box" id="logs-box"></div>
+        </div>
+
+        <div class="panel-scroll hidden" id="quiz-panel">
+          <div class="quiz-wrap">
+            <div class="quiz-toolbar">
+              <div class="seg" id="quiz-deck-seg"></div>
+              <div class="seg" id="quiz-mode-seg"></div>
+              <div class="quiz-meta" id="quiz-meta"></div>
+            </div>
+            <div class="quiz-card" id="quiz-card">
+              <div class="quiz-kicker">Quiz</div>
+              <div class="quiz-msg">Loading decks…</div>
+            </div>
+            <div class="quiz-actions">
+              <button class="qbtn primary" id="quiz-reveal" type="button">Reveal</button>
+              <div id="quiz-grade" class="quiz-actions hidden">
+                <button class="qbtn wrong" id="quiz-wrong" type="button">Not Correct</button>
+                <button class="qbtn right" id="quiz-right" type="button">Correct</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -873,13 +1055,162 @@
     activeTab = tab;
     document.getElementById("tab-alerts").classList.toggle("active", tab === "alerts");
     document.getElementById("tab-logs").classList.toggle("active", tab === "logs");
+    document.getElementById("tab-quiz").classList.toggle("active", tab === "quiz");
     document.getElementById("alerts-panel").classList.toggle("hidden", tab !== "alerts");
     document.getElementById("logs-panel").classList.toggle("hidden", tab !== "logs");
+    document.getElementById("quiz-panel").classList.toggle("hidden", tab !== "quiz");
+    document.getElementById("pill-row").classList.toggle("hidden", tab === "quiz");
     if (tab === "logs") renderLogs();
+    if (tab === "quiz") loadQuizDecks();
   }
 
   document.getElementById("tab-alerts").addEventListener("click", () => setTab("alerts"));
   document.getElementById("tab-logs").addEventListener("click", () => setTab("logs"));
+  document.getElementById("tab-quiz").addEventListener("click", () => setTab("quiz"));
+
+  /* Quiz client */
+  let quizDecks = [];
+  let quizDeckId = "nato";
+  let quizMode = "forward";
+  let quizCard = null;
+  let quizRevealed = false;
+  let quizBusy = false;
+
+  async function loadQuizDecks() {
+    try {
+      const res = await fetch("/quiz/decks", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      quizDecks = Array.isArray(data.decks) ? data.decks : [];
+      if (!quizDecks.find(d => d.id === quizDeckId) && quizDecks.length) {
+        quizDeckId = quizDecks[0].id;
+      }
+      renderQuizToolbar();
+      if (!quizCard || quizCard.deck !== quizDeckId || quizCard.mode !== quizMode) {
+        await loadNextQuizCard();
+      }
+    } catch (_) {}
+  }
+
+  function renderQuizToolbar() {
+    const deckSeg = document.getElementById("quiz-deck-seg");
+    deckSeg.innerHTML = quizDecks.map(d =>
+      `<button type="button" class="${d.id === quizDeckId ? "active" : ""}" data-deck="${esc(d.id)}">${esc(d.label)} (${d.total})</button>`
+    ).join("");
+    deckSeg.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        quizDeckId = btn.dataset.deck;
+        quizMode = "forward";
+        renderQuizToolbar();
+        loadNextQuizCard();
+      });
+    });
+
+    const deck = quizDecks.find(d => d.id === quizDeckId);
+    const modeSeg = document.getElementById("quiz-mode-seg");
+    if (deck && deck.modes) {
+      modeSeg.innerHTML = ["forward", "reverse"].map(m => {
+        const lbl = (deck.modes[m] && deck.modes[m].label) || m;
+        return `<button type="button" class="${m === quizMode ? "active" : ""}" data-mode="${m}">${esc(lbl)}</button>`;
+      }).join("");
+      modeSeg.querySelectorAll("button").forEach(btn => {
+        btn.addEventListener("click", () => {
+          quizMode = btn.dataset.mode;
+          renderQuizToolbar();
+          loadNextQuizCard();
+        });
+      });
+      document.getElementById("quiz-meta").textContent = `Due ${deck.due}/${deck.total} · ${deck.correct}✓ ${deck.wrong}✗`;
+    } else {
+      modeSeg.innerHTML = "";
+      document.getElementById("quiz-meta").textContent = "";
+    }
+  }
+
+  function renderQuizCard() {
+    const body = document.getElementById("quiz-card");
+    const revealBtn = document.getElementById("quiz-reveal");
+    const gradeWrap = document.getElementById("quiz-grade");
+    if (!quizCard) {
+      const deck = quizDecks.find(d => d.id === quizDeckId);
+      const msg = deck && deck.type === "video"
+        ? "No sign-language clips loaded yet in VANGOGH_QUIZ_MEDIA_DIR."
+        : "No cards available for this deck.";
+      body.innerHTML = `<div class="quiz-kicker">Quiz</div><div class="quiz-msg">${esc(msg)}</div>`;
+      revealBtn.classList.add("hidden");
+      gradeWrap.classList.add("hidden");
+      return;
+    }
+
+    const promptHtml = quizCard.prompt_video
+      ? `<video class="quiz-video" src="${esc(quizCard.prompt_video)}" autoplay loop muted playsinline controls></video>`
+      : `<div class="quiz-prompt">${esc(quizCard.prompt_text)}</div>`;
+
+    let answerHtml = "";
+    if (quizRevealed) {
+      const inner = quizCard.answer_video
+        ? `<video class="quiz-video" src="${esc(quizCard.answer_video)}" autoplay loop muted playsinline controls></video>`
+        : `<div class="quiz-answer-text">${esc(quizCard.answer_text)}</div>`;
+      const note = quizCard.notes ? `<div class="quiz-kicker">${esc(quizCard.notes)}</div>` : "";
+      answerHtml = `<div class="quiz-answer"><div class="quiz-kicker">${esc(quizCard.answer_label)}</div>${inner}${note}</div>`;
+    }
+
+    const st = quizCard.stats || {};
+    const statsLine = `Streak ${st.streak || 0} · Seen ${st.seen || 0}`;
+    body.innerHTML = `
+      <div class="quiz-kicker">${esc(quizCard.prompt_label)} · ${esc(statsLine)}</div>
+      ${promptHtml}
+      ${answerHtml}`;
+
+    revealBtn.classList.toggle("hidden", quizRevealed);
+    gradeWrap.classList.toggle("hidden", !quizRevealed);
+  }
+
+  async function loadNextQuizCard(excludeId) {
+    try {
+      const params = new URLSearchParams({ deck: quizDeckId, mode: quizMode });
+      if (excludeId) params.set("exclude", excludeId);
+      const res = await fetch(`/quiz/next?${params.toString()}`, { cache: "no-store" });
+      if (!res.ok) {
+        quizCard = null;
+        quizRevealed = false;
+        renderQuizCard();
+        return;
+      }
+      const data = await res.json();
+      quizCard = data.card || null;
+      quizRevealed = false;
+      renderQuizCard();
+    } catch (_) {}
+  }
+
+  async function submitQuizAnswer(isCorrect) {
+    if (!quizCard || quizBusy) return;
+    quizBusy = true;
+    const prevId = quizCard.item_id;
+    try {
+      await fetch("/quiz/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deck: quizCard.deck,
+          item_id: prevId,
+          correct: Boolean(isCorrect),
+        }),
+      });
+      await loadQuizDecks();
+      await loadNextQuizCard(prevId);
+    } finally {
+      quizBusy = false;
+    }
+  }
+
+  document.getElementById("quiz-reveal").addEventListener("click", () => {
+    quizRevealed = true;
+    renderQuizCard();
+  });
+  document.getElementById("quiz-wrong").addEventListener("click", () => submitQuizAnswer(false));
+  document.getElementById("quiz-right").addEventListener("click", () => submitQuizAnswer(true));
 
   function connect() {
     setSseStatus("connecting");

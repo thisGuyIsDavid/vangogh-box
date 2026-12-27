@@ -91,6 +91,21 @@ class StateStore:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts)"
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS quiz_stats (
+                        deck TEXT NOT NULL,
+                        item_id TEXT NOT NULL,
+                        seen INTEGER NOT NULL DEFAULT 0,
+                        correct INTEGER NOT NULL DEFAULT 0,
+                        wrong INTEGER NOT NULL DEFAULT 0,
+                        streak INTEGER NOT NULL DEFAULT 0,
+                        last_seen REAL NOT NULL DEFAULT 0,
+                        due_at REAL NOT NULL DEFAULT 0,
+                        PRIMARY KEY (deck, item_id)
+                    )
+                    """
+                )
                 conn.commit()
                 self._conn = conn
                 self.status = f"sqlite({path})"
@@ -212,6 +227,112 @@ class StateStore:
             except Exception as exc:
                 self._log(f"Failed pruning events: {exc}")
         return removed
+
+    def get_quiz_stats(self, deck: str) -> dict[str, dict[str, Any]]:
+        """Return all stored quiz_stats rows for a deck keyed by item_id."""
+        with self._lock:
+            if self._conn is None:
+                return {}
+            try:
+                rows = self._conn.execute(
+                    """
+                    SELECT item_id, seen, correct, wrong, streak, last_seen, due_at
+                    FROM quiz_stats
+                    WHERE deck = ?
+                    """,
+                    (deck,),
+                ).fetchall()
+            except Exception as exc:
+                self._log(f"Failed loading quiz_stats for {deck}: {exc}")
+                return {}
+        return {
+            row[0]: {
+                "seen": int(row[1]),
+                "correct": int(row[2]),
+                "wrong": int(row[3]),
+                "streak": int(row[4]),
+                "last_seen": float(row[5]),
+                "due_at": float(row[6]),
+            }
+            for row in rows
+        }
+
+    def record_quiz_answer(
+        self,
+        deck: str,
+        item_id: str,
+        is_correct: bool,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Update Leitner-style spaced-repetition stats for a quiz item."""
+        ts_now = time.time() if now is None else now
+        # Right answers advance: 10m, 1d, 3d, 7d, 14d, 30d. Wrong resets to +60s.
+        intervals = (600.0, 86_400.0, 3 * 86_400.0, 7 * 86_400.0, 14 * 86_400.0, 30 * 86_400.0)
+        with self._lock:
+            if self._conn is None:
+                streak = 1 if is_correct else 0
+                delay = intervals[0] if is_correct else 60.0
+                return {
+                    "seen": 1,
+                    "correct": 1 if is_correct else 0,
+                    "wrong": 0 if is_correct else 1,
+                    "streak": streak,
+                    "last_seen": ts_now,
+                    "due_at": ts_now + delay,
+                }
+            try:
+                row = self._conn.execute(
+                    """
+                    SELECT seen, correct, wrong, streak
+                    FROM quiz_stats
+                    WHERE deck = ? AND item_id = ?
+                    """,
+                    (deck, item_id),
+                ).fetchone()
+                seen = (int(row[0]) if row else 0) + 1
+                correct = (int(row[1]) if row else 0) + (1 if is_correct else 0)
+                wrong = (int(row[2]) if row else 0) + (0 if is_correct else 1)
+                prev_streak = int(row[3]) if row else 0
+                if is_correct:
+                    streak = prev_streak + 1
+                    delay = intervals[min(streak - 1, len(intervals) - 1)]
+                else:
+                    streak = 0
+                    delay = 60.0
+                due_at = ts_now + delay
+                self._conn.execute(
+                    """
+                    INSERT INTO quiz_stats (deck, item_id, seen, correct, wrong, streak, last_seen, due_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(deck, item_id) DO UPDATE SET
+                        seen = excluded.seen,
+                        correct = excluded.correct,
+                        wrong = excluded.wrong,
+                        streak = excluded.streak,
+                        last_seen = excluded.last_seen,
+                        due_at = excluded.due_at
+                    """,
+                    (deck, item_id, seen, correct, wrong, streak, ts_now, due_at),
+                )
+                self._conn.commit()
+                return {
+                    "seen": seen,
+                    "correct": correct,
+                    "wrong": wrong,
+                    "streak": streak,
+                    "last_seen": ts_now,
+                    "due_at": due_at,
+                }
+            except Exception as exc:
+                self._log(f"Failed saving quiz_stats for {deck}/{item_id}: {exc}")
+                return {
+                    "seen": 0,
+                    "correct": 0,
+                    "wrong": 0,
+                    "streak": 0,
+                    "last_seen": ts_now,
+                    "due_at": ts_now + 60.0,
+                }
 
     def close(self) -> None:
         """Close the SQLite connection cleanly."""

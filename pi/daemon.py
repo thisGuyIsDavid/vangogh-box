@@ -18,6 +18,7 @@ from gpio_meeting import MeetingButtonBridge, MeetingButtonConfig
 from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
 from pushover import PushoverClient
+from quiz import QuizConfig, QuizManager
 from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
 from sound_monitor import SoundConfig, SoundMonitor
@@ -140,6 +141,22 @@ class VanGoghDaemon:
             on_log=lambda msg: self._append_log("sound", msg),
         )
         self.pushover = PushoverClient(on_log=lambda msg: self._append_log("pushover", msg))
+        self.quiz = QuizManager(
+            store=self.store,
+            config=QuizConfig(
+                data_dir=os.environ.get(
+                    "VANGOGH_QUIZ_DATA_DIR",
+                    str(Path(__file__).resolve().parent / "quiz_data"),
+                ).strip()
+                or str(Path(__file__).resolve().parent / "quiz_data"),
+                media_dir=os.environ.get(
+                    "VANGOGH_QUIZ_MEDIA_DIR",
+                    "/var/lib/vangogh-box/quiz_media/signs",
+                ).strip()
+                or "/var/lib/vangogh-box/quiz_media/signs",
+            ),
+            on_log=lambda msg: self._append_log("quiz", msg),
+        )
 
         self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
         self.api_port = _env_int("VANGOGH_API_PORT", 8787)
@@ -151,6 +168,7 @@ class VanGoghDaemon:
             api_key=self.api_key,
             on_lock_action=self.keypad.pulse_lock,
             get_mode=lambda: self.pixels.current_mode,
+            quiz=self.quiz,
         )
 
         self.ancs_backend = (
@@ -331,6 +349,7 @@ class VanGoghDaemon:
 
         store_status = self.store.open()
         restored = self.store.load_flags(self.state)
+        quiz_status = self.quiz.reload()
 
         self.pixels.start()
         self.ancs.start()
@@ -355,7 +374,7 @@ class VanGoghDaemon:
             f"Headless daemon | ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | "
             f"Hall: {hall_status} | Meeting: {meeting_status} | Controls: {controls_status} | "
             f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status} | "
-            f"Pushover: {self.pushover.status} | Store: {store_status}",
+            f"Pushover: {self.pushover.status} | Store: {store_status} | Quiz: {quiz_status}",
         )
         if restored:
             summary = ", ".join(f"{k}={yn(v)}" for k, v in restored.items())

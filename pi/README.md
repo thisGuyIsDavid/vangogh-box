@@ -119,15 +119,15 @@ Mode priority (highest to lowest):
   - Updates `state.mark_heartbeat(...)` and `state.serial_alive`.
 
 ### `api_server.py`
-- `StateApiServer(state, on_flags_changed=None, on_log=None, api_key=None, on_lock_action=None, get_mode=None)`:
+- `StateApiServer(state, on_flags_changed=None, on_log=None, api_key=None, on_lock_action=None, get_mode=None, quiz=None)`:
   - `async start(host="0.0.0.0", port=8787)`
   - `async stop()` — Closes listening socket and any active SSE clients.
   - `broadcast_state()` — Pushes an `event: state` JSON payload (`mode`, `state`) to all connected SSE clients.
   - `broadcast_event(source, message, ts="")` — Records a feed entry in the recent ring buffer (60 items) and pushes `event: log` to all connected SSE clients.
-  - Supports read-only `GET /`, `GET /events` (SSE), and `GET /state` (open behind `tailscale0` `ufw`), plus HMAC-authenticated `POST /state` and `POST /action/lock` with `X-VanGogh-Key` and sanitized `X-VanGogh-Source`.
+  - Supports read-only `GET /`, `GET /events` (SSE), and `GET /state`, Quiz routes (`GET /quiz/decks`, `GET /quiz/next`, `POST /quiz/answer`, and `GET /quiz/media/<filename>` with `Accept-Ranges: bytes` / HTTP `206 Partial Content` streaming), all open behind `tailscale0` `ufw`, plus HMAC-authenticated `POST /state` and `POST /action/lock` with `X-VanGogh-Key` and sanitized `X-VanGogh-Source`.
 
 ### `web/index.html`
-- Single static, read-only, zero-dependency HTML/CSS/JS display tailored for the **8.3-inch iPad mini (A17 Pro)** in Safari (`apple-mobile-web-app-capable`, `1133×744` landscape & responsive portrait). Uses a warm, high-contrast Braun-inspired desk-instrument palette (paper `#f4f1ea`, ink `#161616`) with an oversized live clock, bold mode block, 8-LED NeoPixel strip mirror, a standalone always-visible **Reminder** box (neutral when idle, highlighted sky-blue when active), grouped physical-style indicator lamps (**Connections**: `BLE`, `ANCS`, `Cochlear`; **Signals**: `Ring`, `Coffee`, `Meeting`; **Outputs**: `Roger`, `Relay 2`), a 6-category unread counter row, and B-style stacked notification cards with an **Alerts / System Log** tab toggle. Connects to `/events` via `EventSource` with automatic reconnect.
+- Single static, zero-dependency HTML/CSS/JS display tailored for the **8.3-inch iPad mini (A17 Pro)** in Safari (`apple-mobile-web-app-capable`, `1133×744` landscape & responsive portrait). Uses a warm, high-contrast Braun-inspired desk-instrument palette (paper `#f4f1ea`, ink `#161616`) with an oversized live clock, bold mode block, 8-LED NeoPixel strip mirror, a standalone always-visible **Reminder** box (neutral when idle, highlighted sky-blue when active), grouped physical-style indicator lamps (**Connections**: `BLE`, `ANCS`, `Cochlear`; **Signals**: `Ring`, `Coffee`, `Meeting`; **Outputs**: `Roger`, `Relay 2`), a 7-category unread counter row, B-style stacked notification cards, and an **Alerts / System Log / Quiz** tab toggle. The **`Quiz`** tab supports deck selection (`NATO` Q&A, `ASL Signs`), two-way direction toggles (`A → Word` / `Word → A`; `Watch → Word` / `Word → Sign`), muted auto-looping `<video>` playback, **Reveal**, **Not Correct**, and **Correct** buttons with live streak/due readouts. Connects to `/events` via `EventSource` with automatic reconnect.
 
 ### `reminders.py`
 - `ReminderSpec(key, message, interval_seconds, active_hours=None, enabled=True)`: Immutable definition for a recurring desk reminder (`active_hours` is `(start_hour, end_hour)` in 24-hour local time, e.g. `(7, 17)` for `7:00 AM–5:00 PM`).
@@ -158,7 +158,18 @@ Mode priority (highest to lowest):
   - Stdlib `sqlite3` persistence using `PRAGMA journal_mode=WAL` and `PRAGMA synchronous=NORMAL` for low SD-card wear and safe live inspection while the daemon runs.
   - `kv_state(key PRIMARY KEY, value, updated_at)` persists and restores only `PERSISTED_FLAG_KEYS` on daemon startup before initializing relays, pixels, or the web API.
   - `events(id, ts, source, kind, summary, meta_json)` logs meaningful transitions (skipping noisy raw `[BLUEZ NS ...]` trace lines) and auto-prunes to at most **`retention_days` (30 days)** and **`max_rows` (10,000 rows)**.
+  - `quiz_stats(deck, item_id, seen, correct, wrong, streak, last_seen, due_at, PRIMARY KEY(deck, item_id))` stores Leitner-style spaced-repetition progress via `get_quiz_stats(deck)` and `record_quiz_answer(deck, item_id, is_correct, now=None)` (wrong → streak `0`, due `+60s`; right → `10m, 1d, 3d, 7d, 14d, 30d`).
   - Falls back cleanly to disabled/dry-run mode if the DB directory cannot be opened.
+
+### `quiz.py`
+- `QuizConfig(data_dir="pi/quiz_data", media_dir="/var/lib/vangogh-box/quiz_media/signs", signs_deck_id="signs", signs_deck_label="ASL Signs")`
+- `QuizManager(store, config=None, on_log=None)`:
+  - Loads JSON Q&A decks from `data_dir` (starting with `quiz_data/nato.json`, 26 letters `A`–`Z`).
+  - Loads the `signs` video deck from `media_dir/signs.json` if present, otherwise auto-discovers `.mp4`, `.mov`, and `.webm` clips directly in `media_dir` (deriving clean display words from filenames).
+  - `list_decks() -> list[dict[str, Any]]` — Returns deck metadata and aggregated `due`/`seen`/`correct`/`wrong` counts.
+  - `next_card(deck_id, mode="forward", exclude_id=None) -> dict[str, Any] | None` — Picks the most overdue card (prioritizing unseen/due cards while avoiding immediate repeats when multiple items exist) and shapes prompt/answer fields for `"forward"` or `"reverse"`.
+  - `answer(deck_id, item_id, correct) -> dict[str, Any] | None` — Persists the result via `store.record_quiz_answer(...)` and returns updated stats.
+  - `resolve_media_path(filename) -> Path | None` — Traversal-safe lookup constrained to `media_dir` for allowed video extensions (`.mp4`, `.mov`, `.webm`).
 
 ### `watchdog.py`
 - `StateWatchdog`:

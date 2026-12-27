@@ -1,0 +1,37 @@
+{
+  "id": "nato",
+  "label": "NATO Phonetic",
+  "type": "qa",
+  "modes": {
+    "forward": { "label": "Letter → Word", "prompt_label": "Letter", "answer_label": "Phonetic" },
+    "reverse": { "label": "Word → Letter", "prompt_label": "Phonetic", "answer_label": "Letter" }
+  },
+  "items": [
+    { "id": "A", "prompt": "A", "answer": "Alpha" },
+    { "id": "B", "prompt": "B", "answer": "Bravo" },
+    { "id": "C", "prompt": "C", "answer": "Charlie" },
+    { "id": "D", "prompt": "D", "answer": "Delta" },
+    { "id": "E", "prompt": "E", "answer": "Echo" },
+    { "id": "F", "prompt": "F", "answer": "Foxtrot" },
+    { "id": "G", "prompt": "G", "answer": "Golf" },
+    { "id": "H", "prompt": "H", "answer": "Hotel" },
+    { "id": "I", "prompt": "I", "answer": "India" },
+    { "id": "J", "prompt": "J", "answer": "Juliett" },
+    { "id": "K", "prompt": "K", "answer": "Kilo" },
+    { "id": "L", "prompt": "L", "answer": "Lima" },
+    { "id": "M", "prompt": "M", "answer": "Mike" },
+    { "id": "N", "prompt": "N", "answer": "November" },
+    { "id": "O", "prompt": "O", "answer": "Oscar" },
+    { "id": "P", "prompt": "P", "answer": "Papa" },
+    { "id": "Q", "prompt": "Q", "answer": "Quebec" },
+    { "id": "R", "prompt": "R", "answer": "Romeo" },
+    { "id": "S", "prompt": "S", "answer": "Sierra" },
+    { "id": "T", "prompt": "T", "answer": "Tango" },
+    { "id": "U", "prompt": "U", "answer": "Uniform" },
+    { "id": "V", "prompt": "V", "answer": "Victor" },
+    { "id": "W", "prompt": "W", "answer": "Whiskey" },
+    { "id": "X", "prompt": "X", "answer": "X-ray" },
+    { "id": "Y", "prompt": "Y", "answer": "Yankee" },
+    { "id": "Z", "prompt": "Z", "answer": "Zulu" }
+  ]
+}

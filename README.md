@@ -9,8 +9,8 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/state.py` — Single source of truth for flags (`FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`), `NOTIFICATION_KEYS`, `yn()` formatting helper, and the `BoxState` dataclass (including `serial_alive` property sync, `mark_heartbeat()`, and `notification_counts`).
 - `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
 - `pi/daemon.py` — `VanGoghDaemon` headless `asyncio` entrypoint (no Textual/TTY required) running the exact same subsystems, GPIO bridges, ANCS backend, watchdog/reminders, and HTTP/SSE web dashboard for `systemd`.
-- `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the read-only live web display (`GET /`, `GET /events` SSE, `GET /state`) and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
-- `pi/web/index.html` — Single self-contained, zero-dependency, read-only web dashboard for iPad/phone/browser viewing over Tailscale (mirrors `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, and simulated NeoPixel strip).
+- `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the live web display (`GET /`, `GET /events` SSE, `GET /state`), Quiz endpoints + HTTP `206` byte-range media streaming (`GET /quiz/decks`, `GET /quiz/next`, `POST /quiz/answer`, `GET /quiz/media/<file>`), and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
+- `pi/web/index.html` — Single self-contained, zero-dependency web dashboard for iPad/phone/browser viewing over Tailscale (mirrors `CountBar`, standalone `ReminderBox`, `FlagRack`, `PreviewBox`, `AlertFeed`, simulated NeoPixel strip, and a 3rd **`Quiz`** tab for NATO Q&A and ASL video practice).
 - `pi/ancs_common.py` — Shared ANCS notification classifier (`classify_notification`), removal detector (`is_removal_event`), and `BoxState` update helper (`apply_ancs_notification`) reused by both ANCS backends.
 - `pi/serial_xiao.py` — `XiaoSerialReader` reading JSON-line ANCS/status/heartbeat events from a Seeed XIAO nRF52840 Sense over USB (`serial_asyncio`, 115200 baud), classifying incoming calls, missed calls, voicemails, unread texts, Apple Mail, Outlook, and Teams messages.
 - `pi/ancs_bluez.py` — `BluezAncsReader` native Raspberry Pi BlueZ/D-Bus (`dbus-fast`) ANCS consumer backend (selectable via `VANGOGH_ANCS_BACKEND=bluez`), advertising ANCS solicitation, rejecting Classic audio profile authorizations (A2DP/AVRCP/HFP/HSP), and streaming live notifications directly into `BoxState`.
@@ -23,7 +23,9 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/reminders.py` — `ReminderScheduler` and `ReminderSpec` driving recurring monotonic desk reminders (default: `posture` every `30m`, active `7:00 AM–5:00 PM` local time) into the transient `reminder` flag and `active_reminder` message.
 - `pi/sound_monitor.py` — `SoundMonitor` and `SoundConfig` reading local raw PCM from a USB mic via `arecord` (default `plughw:CARD=B100,DEV=0`, zero network/cloud audio) and logging adaptive room-noise spikes (log-only first pass for threshold tuning).
 - `pi/pushover.py` — `PushoverClient` and `PushoverConfig` providing a lightweight stdlib-only async/sync helper for sending Pushover push notifications (mirroring to Apple Watch) via `VANGOGH_PUSHOVER_USER` and `VANGOGH_PUSHOVER_TOKEN`.
-- `pi/store.py` — `StateStore` and `StoreConfig` persisting latched flags (`cochlear`, `in_meeting`, `roger`, `aux_relay`) in `kv_state` and meaningful transitions in an auto-pruned `events` SQLite WAL log (`30 days` or `10,000` rows, default `/var/lib/vangogh-box/state.db`).
+- `pi/store.py` — `StateStore` and `StoreConfig` persisting latched flags (`cochlear`, `in_meeting`, `roger`, `aux_relay`) in `kv_state`, meaningful transitions in an auto-pruned `events` SQLite WAL log (`30 days` or `10,000` rows), and Leitner-style spaced-repetition progress in `quiz_stats` (default `/var/lib/vangogh-box/state.db`).
+- `pi/quiz.py` — `QuizManager` and `QuizConfig` powering two-way Q&A decks (e.g., `nato` from `pi/quiz_data/nato.json`) and sign-language video clip decks (`signs` from `signs.json` or auto-discovered `.mp4`/`.mov`/`.webm` clips under `VANGOGH_QUIZ_MEDIA_DIR`).
+- `pi/quiz_data/nato.json` — Built-in 26-item NATO phonetic alphabet deck (`A`–`Z`).
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
 - `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), `ReminderBox` (`reminder.py`, standalone reminder panel above `FlagRack` in the left column), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
@@ -58,12 +60,16 @@ See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contrac
 ## HTTP State API (`pi/api_server.py`)
 
 - **Bind**: `VANGOGH_API_HOST` (default `0.0.0.0`), `VANGOGH_API_PORT` (default `8787`).
-- **Auth**: `X-VanGogh-Key` header verified with `hmac.compare_digest` against `VANGOGH_API_KEY` on all **`POST`** endpoints (`POST /state`, `POST /action/lock`). If unset, `POST` runs open. Read-only endpoints (`GET /`, `GET /events`, `GET /state`) stay accessible without a key prompt so Safari on the iPad opens instantly behind the `tailscale0` `ufw` rule.
+- **Auth**: `X-VanGogh-Key` header verified with `hmac.compare_digest` against `VANGOGH_API_KEY` on control **`POST`** endpoints (`POST /state`, `POST /action/lock`). If unset, `POST` runs open. Read-only endpoints (`GET /`, `GET /events`, `GET /state`) and Quiz routes (`GET /quiz/decks`, `GET /quiz/next`, `GET /quiz/media/<file>`, `POST /quiz/answer`) stay accessible without a key prompt so Safari on the iPad works one-tap behind the `tailscale0` `ufw` rule.
 - **Source tracking**: Header-only via `X-VanGogh-Source` (sanitized to `[A-Za-z0-9._:-]`, max 16 chars; any `"source"` field in the JSON body is ignored).
 - **Endpoints**:
-  - `GET /` (or `/index.html`) → serves the static read-only web display (`pi/web/index.html`).
+  - `GET /` (or `/index.html`) → serves the static web display (`pi/web/index.html`).
   - `GET /events` → Server-Sent Events (SSE) stream pushing initial state + recent logs (`event: init`), live state updates (`event: state`), and feed entries (`event: log`).
   - `GET /state` → `{"ok": true, "mode": ..., "state": <snapshot>}` (includes `flags`, unpacked flag booleans, `notification_counts`, `active_alerts`, `active_reminder`, `last_api_source`, and `last_heartbeat_ts`).
+  - `GET /quiz/decks` → lists available quiz decks (`id`, `label`, `type`, `total`, `due`, `seen`, `correct`, `wrong`, `modes`).
+  - `GET /quiz/next?deck=<id>&mode=<forward|reverse>&exclude=<item_id>` → returns the next due (or least-seen) card for the selected deck and direction.
+  - `POST /quiz/answer` → accepts `{"deck": ..., "item_id": ..., "correct": true|false}`, updates Leitner interval in `quiz_stats`, and returns the updated item stats.
+  - `GET /quiz/media/<filename>` → traversal-safe sign-language video streaming with `Accept-Ranges: bytes` and HTTP `206 Partial Content` support (for iPadOS Safari `<video>` looping).
   - `POST /state` → applies known boolean flags via `BoxState.apply_flags()`, updates `last_api_source`, logs `[API:<source>]`, triggers `on_flags_changed(changed)`, and returns `{"ok": true, "source": ..., "changed": ..., "state": <snapshot>}`.
   - `POST /action/lock` → fires a momentary pulse on GPIO 13 (`KeypadBridge.pulse_lock()`, via the PC817 optocoupler) to trigger the keypad lock command without touching latched flags. Uses the same `X-VanGogh-Key` auth and `X-VanGogh-Source` header tracking.
 
@@ -125,6 +131,8 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_DB_RETENTION_DAYS` | `30` | Maximum age (days) for rows in `events` |
 | `VANGOGH_DB_MAX_ROWS` | `10000` | Maximum row count kept in `events` |
 | `VANGOGH_DISABLE_DB` | `false` | Set `1`/`true`/`yes`/`on` to disable SQLite persistence |
+| `VANGOGH_QUIZ_DATA_DIR` | `pi/quiz_data` | Directory containing JSON Q&A quiz decks (e.g., `nato.json`) |
+| `VANGOGH_QUIZ_MEDIA_DIR` | `/var/lib/vangogh-box/quiz_media/signs` | Directory containing sign-language clips (`signs.json` optional) |
 
 ## Development & Operations
 
