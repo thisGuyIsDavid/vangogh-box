@@ -17,6 +17,7 @@ from gpio_keypad import KeypadBridge, KeypadConfig
 from gpio_meeting import MeetingButtonBridge, MeetingButtonConfig
 from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
+from pushover import PushoverClient
 from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
 from sound_monitor import SoundConfig, SoundMonitor
@@ -127,6 +128,7 @@ class VanGoghDaemon:
             ),
             on_log=lambda msg: self._append_log("sound", msg),
         )
+        self.pushover = PushoverClient(on_log=lambda msg: self._append_log("pushover", msg))
 
         self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
         self.api_port = _env_int("VANGOGH_API_PORT", 8787)
@@ -332,7 +334,8 @@ class VanGoghDaemon:
             "boot",
             f"Headless daemon | ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | "
             f"Hall: {hall_status} | Meeting: {meeting_status} | Controls: {controls_status} | "
-            f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status}",
+            f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status} | "
+            f"Pushover: {self.pushover.status}",
         )
         self._emit_event(
             "api",

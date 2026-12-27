@@ -143,6 +143,14 @@ Mode priority (highest to lowest):
   - Uses a rolling **median** noise floor (so brief spikes never drag the baseline up) and emits a log-only `[sound]` line whenever loudness exceeds both `min_dbfs` and `floor + spike_db` outside `cooldown_sec`.
   - Gracefully retries if the USB mic is unplugged or unavailable, without affecting the rest of `VanGoghDaemon`.
 
+### `pushover.py`
+- `PushoverConfig(user_key=None, app_token=None, timeout_sec=10.0)`
+- `PushoverClient(config=None, on_log=None)`:
+  - Stdlib-only (`urllib.request` + `asyncio.to_thread`) client for Pushover's `https://api.pushover.net/1/messages.json` endpoint.
+  - `enabled` property is `True` only when both `VANGOGH_PUSHOVER_USER` and `VANGOGH_PUSHOVER_TOKEN` are set.
+  - `send_sync(...)` and `async send(...)` support `title`, `priority` (`-2` to `2`), `sound`, `url`, `url_title`, and emergency `retry`/`expire` parameters without ever logging credentials.
+  - Directly runnable for smoke testing: `sudo python3 pi/pushover.py "Test from VanGogh Box"`.
+
 ### `watchdog.py`
 - `StateWatchdog`:
   - `touch(keys, now=None)` — Refreshes monotonic timestamp for transient keys in `FLAG_TTLS`.
