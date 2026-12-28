@@ -31,6 +31,7 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh` (automatically stops `vangogh-box.service` first).
 - `bin/vangogh-box.service` — Ready-to-install `systemd` unit running headless `pi/daemon.py` on boot with automatic restart.
+- `bin/backup-state.sh` — WAL-safe SQLite backup script using Python's `sqlite3.Connection.backup()` with `PRAGMA integrity_check` and automatic rotation (keeps the latest `7` snapshots by default under `/var/backups/vangogh-box`).
 
 See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, UI color coding, and NeoPixel mode priority.
 
