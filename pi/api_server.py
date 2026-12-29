@@ -9,6 +9,7 @@ import re
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
+from pixels import select_mode
 from state import BoxState
 
 OnFlagsChanged = Callable[[dict[str, bool]], None]
@@ -65,6 +66,37 @@ def _format_sse(event: str, payload: dict[str, Any]) -> bytes:
     return f"event: {event}\ndata: {data}\n\n".encode("utf-8")
 
 
+def _resolve_byte_range(
+    range_header: str | None,
+    file_size: int,
+) -> tuple[int, int, int] | None:
+    """Parse a single HTTP `Range: bytes=...` header.
+
+    Returns `(status_code, start, end)`, or `None` for 416 Range Not Satisfiable.
+    """
+    if not range_header or not range_header.lower().startswith("bytes="):
+        return 200, 0, file_size - 1
+    spec = range_header[6:].split(",", 1)[0].strip()
+    if "-" not in spec:
+        return 200, 0, file_size - 1
+    raw_start, raw_end = spec.split("-", 1)
+    try:
+        if raw_start == "" and raw_end != "":
+            suffix = int(raw_end)
+            if suffix <= 0:
+                return None
+            start = max(0, file_size - suffix)
+            end = file_size - 1
+        else:
+            start = int(raw_start) if raw_start else 0
+            end = int(raw_end) if raw_end else file_size - 1
+    except ValueError:
+        return 200, 0, file_size - 1
+    if start < 0 or start >= file_size or end < start:
+        return None
+    return 206, start, min(end, file_size - 1)
+
+
 class StateApiServer:
     """Lightweight asyncio HTTP + SSE server for reading and updating BoxState."""
 
@@ -95,22 +127,7 @@ class StateApiServer:
                 return self.get_mode()
             except Exception:
                 pass
-        flags = getattr(self.state, "flags", {})
-        if flags.get("ringing", False):
-            return "ALERT:RINGING"
-        if flags.get("coffee", False):
-            return "ALERT:COFFEE"
-        if flags.get("in_meeting", False):
-            return "IN:MEETING"
-        if flags.get("reminder", False):
-            return "REMINDER"
-        if flags.get("cochlear", False):
-            return "COCHLEAR:ON"
-        if flags.get("ble_connected", False) and flags.get("serial_alive", False):
-            return "CONNECTED"
-        if flags.get("serial_alive", False):
-            return "SERIAL:ONLY"
-        return "STANDBY"
+        return select_mode(getattr(self.state, "flags", {}))
 
     def broadcast_state(self) -> None:
         """Push the current mode and BoxState snapshot to all connected SSE clients."""
@@ -214,6 +231,39 @@ class StateApiServer:
         writer.write(headers + html_bytes)
         await writer.drain()
 
+    async def _read_json_object(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        headers: dict[str, str],
+    ) -> dict[str, Any] | None:
+        """Read and validate a bounded JSON object request body.
+
+        Sends the appropriate 400/413 HTTP error response and returns None on failure.
+        """
+        try:
+            content_length = int(headers.get("content-length", "0"))
+        except ValueError:
+            await self._send_json(writer, 400, {"error": "invalid_content_length"})
+            return None
+        if content_length < 0 or content_length > _MAX_BODY_BYTES:
+            await self._send_json(writer, 413, {"error": "payload_too_large"})
+            return None
+        raw_body = (
+            await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
+            if content_length
+            else b"{}"
+        )
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            await self._send_json(writer, 400, {"error": "invalid_json"})
+            return None
+        if not isinstance(payload, dict):
+            await self._send_json(writer, 400, {"error": "json_object_required"})
+            return None
+        return payload
+
     async def _send_media(
         self,
         writer: asyncio.StreamWriter,
@@ -222,41 +272,20 @@ class StateApiServer:
     ) -> None:
         file_size = media_path.stat().st_size
         mime = _MEDIA_MIME.get(media_path.suffix.lower(), "application/octet-stream")
-        start = 0
-        end = file_size - 1
-        status = 200
+        byte_range = _resolve_byte_range(range_header, file_size)
+        if byte_range is None:
+            headers = (
+                "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                f"Content-Range: bytes */{file_size}\r\n"
+                "Content-Length: 0\r\n"
+                "Connection: close\r\n"
+                "\r\n"
+            ).encode("latin-1")
+            writer.write(headers)
+            await writer.drain()
+            return
 
-        if range_header and range_header.lower().startswith("bytes="):
-            spec = range_header[6:].split(",", 1)[0].strip()
-            if "-" in spec:
-                raw_start, raw_end = spec.split("-", 1)
-                try:
-                    if raw_start == "" and raw_end != "":
-                        suffix = int(raw_end)
-                        if suffix <= 0:
-                            raise ValueError("invalid suffix")
-                        start = max(0, file_size - suffix)
-                    else:
-                        start = int(raw_start) if raw_start else 0
-                        end = int(raw_end) if raw_end else file_size - 1
-                    if start < 0 or start >= file_size or end < start:
-                        headers = (
-                            "HTTP/1.1 416 Range Not Satisfiable\r\n"
-                            f"Content-Range: bytes */{file_size}\r\n"
-                            "Content-Length: 0\r\n"
-                            "Connection: close\r\n"
-                            "\r\n"
-                        ).encode("latin-1")
-                        writer.write(headers)
-                        await writer.drain()
-                        return
-                    end = min(end, file_size - 1)
-                    status = 206
-                except ValueError:
-                    start = 0
-                    end = file_size - 1
-                    status = 200
-
+        status, start, end = byte_range
         content_length = max(0, end - start + 1)
         reason = _STATUS_TEXT.get(status, "OK")
         header_lines = [
@@ -416,27 +445,8 @@ class StateApiServer:
                 if self.quiz is None:
                     await self._send_json(writer, 404, {"error": "quiz_unavailable"})
                     return
-                content_length_raw = headers.get("content-length", "0")
-                try:
-                    content_length = int(content_length_raw)
-                except ValueError:
-                    await self._send_json(writer, 400, {"error": "invalid_content_length"})
-                    return
-                if content_length < 0 or content_length > _MAX_BODY_BYTES:
-                    await self._send_json(writer, 413, {"error": "payload_too_large"})
-                    return
-                body = (
-                    await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
-                    if content_length
-                    else b"{}"
-                )
-                try:
-                    payload = json.loads(body.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    await self._send_json(writer, 400, {"error": "invalid_json"})
-                    return
-                if not isinstance(payload, dict):
-                    await self._send_json(writer, 400, {"error": "json_object_required"})
+                payload = await self._read_json_object(reader, writer, headers)
+                if payload is None:
                     return
                 deck_id = str(payload.get("deck", "")).strip()
                 item_id = str(payload.get("item_id", "")).strip()
@@ -460,30 +470,8 @@ class StateApiServer:
                     return
 
             if method == "POST" and path == "/state":
-                content_length_raw = headers.get("content-length", "0")
-                try:
-                    content_length = int(content_length_raw)
-                except ValueError:
-                    await self._send_json(writer, 400, {"error": "invalid_content_length"})
-                    return
-
-                if content_length < 0 or content_length > _MAX_BODY_BYTES:
-                    await self._send_json(writer, 413, {"error": "payload_too_large"})
-                    return
-
-                body = (
-                    await asyncio.wait_for(reader.readexactly(content_length), timeout=5.0)
-                    if content_length
-                    else b"{}"
-                )
-                try:
-                    payload = json.loads(body.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    await self._send_json(writer, 400, {"error": "invalid_json"})
-                    return
-
-                if not isinstance(payload, dict):
-                    await self._send_json(writer, 400, {"error": "json_object_required"})
+                payload = await self._read_json_object(reader, writer, headers)
+                if payload is None:
                     return
 
                 # Header-only source tracking: drop "source" from JSON if present.

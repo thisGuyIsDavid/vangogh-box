@@ -183,54 +183,13 @@ class QuizManager:
                 "answer_label": "Reference Clip",
             },
         }
-        items: list[_QuizItem] = []
         manifest_path = media_dir / "signs.json"
-
         if manifest_path.is_file():
-            try:
-                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-                raw_items = raw.get("items", raw) if isinstance(raw, dict) else raw
-                if isinstance(raw_items, list):
-                    seen_ids: set[str] = set()
-                    for entry in raw_items:
-                        if not isinstance(entry, dict):
-                            continue
-                        filename = str(entry.get("file", "")).strip()
-                        word = str(entry.get("word") or entry.get("label") or "").strip()
-                        if not filename or not word:
-                            continue
-                        if Path(filename).suffix.lower() not in ALLOWED_MEDIA_EXTS:
-                            continue
-                        if self.resolve_media_path(filename) is None:
-                            continue
-                        item_id = str(entry.get("id") or _slugify(word)).strip()
-                        if not item_id or item_id in seen_ids:
-                            continue
-                        seen_ids.add(item_id)
-                        items.append(
-                            _QuizItem(
-                                id=item_id,
-                                word=word,
-                                file=Path(filename).name,
-                                notes=str(entry.get("notes", "")).strip(),
-                            )
-                        )
-            except Exception as exc:
-                self._log(f"Failed reading signs.json: {exc}")
+            items = self._load_signs_manifest(manifest_path)
         elif media_dir.is_dir():
-            seen_ids = set()
-            for child in sorted(media_dir.iterdir()):
-                if not child.is_file() or child.suffix.lower() not in ALLOWED_MEDIA_EXTS:
-                    continue
-                word = _humanize_stem(child.stem)
-                base_id = _slugify(child.stem)
-                item_id = base_id
-                idx = 2
-                while item_id in seen_ids:
-                    item_id = f"{base_id}-{idx}"
-                    idx += 1
-                seen_ids.add(item_id)
-                items.append(_QuizItem(id=item_id, word=word, file=child.name))
+            items = self._discover_signs_dir(media_dir)
+        else:
+            items = []
 
         return _QuizDeck(
             id=self.config.signs_deck_id,
@@ -239,6 +198,63 @@ class QuizManager:
             modes=modes,
             items=tuple(items),
         )
+
+    def _load_signs_manifest(self, manifest_path: Path) -> list[_QuizItem]:
+        """Load sign-language quiz items from a `signs.json` manifest file."""
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            self._log(f"Failed reading signs.json: {exc}")
+            return []
+
+        raw_items = raw.get("items", raw) if isinstance(raw, dict) else raw
+        if not isinstance(raw_items, list):
+            return []
+
+        items: list[_QuizItem] = []
+        seen_ids: set[str] = set()
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            filename = str(entry.get("file", "")).strip()
+            word = str(entry.get("word") or entry.get("label") or "").strip()
+            if not filename or not word:
+                continue
+            if Path(filename).suffix.lower() not in ALLOWED_MEDIA_EXTS:
+                continue
+            if self.resolve_media_path(filename) is None:
+                continue
+            item_id = str(entry.get("id") or _slugify(word)).strip()
+            if not item_id or item_id in seen_ids:
+                continue
+            seen_ids.add(item_id)
+            items.append(
+                _QuizItem(
+                    id=item_id,
+                    word=word,
+                    file=Path(filename).name,
+                    notes=str(entry.get("notes", "")).strip(),
+                )
+            )
+        return items
+
+    def _discover_signs_dir(self, media_dir: Path) -> list[_QuizItem]:
+        """Auto-discover sign-language video files when no `signs.json` manifest exists."""
+        items: list[_QuizItem] = []
+        seen_ids: set[str] = set()
+        for child in sorted(media_dir.iterdir()):
+            if not child.is_file() or child.suffix.lower() not in ALLOWED_MEDIA_EXTS:
+                continue
+            word = _humanize_stem(child.stem)
+            base_id = _slugify(child.stem)
+            item_id = base_id
+            idx = 2
+            while item_id in seen_ids:
+                item_id = f"{base_id}-{idx}"
+                idx += 1
+            seen_ids.add(item_id)
+            items.append(_QuizItem(id=item_id, word=word, file=child.name))
+        return items
 
     def list_decks(self, now: float | None = None) -> list[dict[str, Any]]:
         """Return metadata and aggregated Leitner progress for all loaded decks."""
@@ -308,18 +324,7 @@ class QuizManager:
             else:
                 upcoming_items.append((st["due_at"], st["seen"], item))
 
-        if due_items:
-            unseen = [entry[2] for entry in due_items if entry[1] == 0]
-            if unseen:
-                chosen = random.choice(unseen)
-            else:
-                due_items.sort(key=lambda entry: (entry[0], entry[1]))
-                top_pool = [entry[2] for entry in due_items[: min(3, len(due_items))]]
-                chosen = random.choice(top_pool)
-        else:
-            upcoming_items.sort(key=lambda entry: (entry[0], entry[1]))
-            top_pool = [entry[2] for entry in upcoming_items[: min(3, len(upcoming_items))]]
-            chosen = random.choice(top_pool)
+        chosen = self._pick_next_item(due_items, upcoming_items)
 
         st = stats_map.get(
             chosen.id,
@@ -377,6 +382,21 @@ class QuizManager:
             card["answer_video"] = ""
 
         return card
+
+    @staticmethod
+    def _pick_next_item(
+        due_items: list[tuple[float, int, _QuizItem]],
+        upcoming_items: list[tuple[float, int, _QuizItem]],
+    ) -> _QuizItem:
+        """Choose the next card, preferring unseen items, then most-overdue cards."""
+        if due_items:
+            unseen = [item for _due_at, seen, item in due_items if seen == 0]
+            if unseen:
+                return random.choice(unseen)
+            due_items.sort(key=lambda entry: (entry[0], entry[1]))
+            return random.choice([item for _, _, item in due_items[:3]])
+        upcoming_items.sort(key=lambda entry: (entry[0], entry[1]))
+        return random.choice([item for _, _, item in upcoming_items[:3]])
 
     def answer(
         self,

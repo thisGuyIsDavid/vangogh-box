@@ -26,8 +26,14 @@ All runtime modules run with `PYTHONPATH=/home/pi/vangogh-box/pi` and share a si
   - `apply_flags(patch) -> dict[str, bool]` — Applies boolean updates for known `FLAG_KEYS` and returns changed keys.
   - `to_dict() -> dict[str, object]` — Snapshot returned by the HTTP API (includes `notification_counts` and `active_alerts`).
 
+### `config_env.py`
+- `load_env_file(path: Path) -> None`: Loads `KEY=VALUE` entries from `/etc/vangogh-box/env` into `os.environ` (using `setdefault`) when running as root (`os.geteuid() == 0`).
+- `env_int(name, default) -> int`, `env_float(name, default) -> float`, `env_bool(name, default=False) -> bool`: Typed environment readers shared by `app.py`, `daemon.py`, and `pushover.py`.
+
 ### `pixels.py`
-- `PixelConfig(pin=18, count=8, brightness=64, freq_hz=800_000, dma=10, invert=False, channel=0, frame_interval=0.05, dry_run=False)`
+- `select_mode(flags: dict[str, bool]) -> str`: Pure helper returning the highest-priority indicator mode for a `BoxState.flags` map (shared by `PixelController` and `StateApiServer`).
+- `PixelConfig(pin=18, count=8, brightness=64, freq_hz=800_000, dma=10, invert=False, channel=0, rgbw=True, frame_interval=0.05, dry_run=False)`
+  - When `rgbw=True` (default, matching the Adafruit **#2868** 8×5050 RGBW Natural White ~4500K stick), initializes `rpi_ws281x.PixelStrip` with `strip_type=ws.SK6812_STRIP_GRBW` and drives 4-channel `(r, g, b, w)` pixels (keeping `w=0` on saturated alerts and blending the dedicated white diode on `REMINDER`). Set `VANGOGH_PIXEL_RGBW=false` for plain 3-channel RGB strips.
 - `PixelController(state, config=None, on_log=None)`:
   - `start() -> asyncio.Task[None]` — Initializes `rpi_ws281x` (or falls back to dry-run) and starts the render loop.
   - `async stop()` — Cancels the task and clears the strip.

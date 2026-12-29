@@ -23,36 +23,10 @@ from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
 from reminders import ReminderScheduler
 from serial_xiao import XiaoSerialReader
+from config_env import env_bool, env_float, env_int, load_env_file
 from state import BoxState, FLAG_SPECS, NOTIFICATION_KEYS, yn
 from watchdog import StateWatchdog
 from widgets import AlertFeed, CountBar, FlagRack, PreviewBox, ReminderBox
-
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-def _env_bool(name: str, default: bool = False) -> bool:
-    raw = os.environ.get(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw in ("1", "true", "yes", "on")
 
 
 class VanGoghConsole(App):
@@ -150,8 +124,9 @@ class VanGoghConsole(App):
         self.pixels = PixelController(
             state=self.state,
             config=PixelConfig(
-                count=_env_int("VANGOGH_PIXEL_COUNT", 8),
-                pin=_env_int("VANGOGH_PIXEL_PIN", 18),
+                count=env_int("VANGOGH_PIXEL_COUNT", 8),
+                pin=env_int("VANGOGH_PIXEL_PIN", 18),
+                rgbw=env_bool("VANGOGH_PIXEL_RGBW", True),
             ),
             on_log=lambda msg: self._append_log("pixels", msg),
         )
@@ -159,8 +134,8 @@ class VanGoghConsole(App):
             app=self,
             state=self.state,
             config=HallConfig(
-                pin=_env_int("VANGOGH_HALL_PIN", 27),
-                dry_run=_env_bool("VANGOGH_DISABLE_HALL", False),
+                pin=env_int("VANGOGH_HALL_PIN", 27),
+                dry_run=env_bool("VANGOGH_DISABLE_HALL", False),
             ),
             on_flags_changed=self._on_hall_flags_changed,
             on_log=lambda msg: self._append_log("hall", msg),
@@ -169,8 +144,8 @@ class VanGoghConsole(App):
             app=self,
             state=self.state,
             config=MeetingButtonConfig(
-                pin=_env_int("VANGOGH_MEETING_PIN", 4),
-                dry_run=_env_bool("VANGOGH_DISABLE_MEETING", False),
+                pin=env_int("VANGOGH_MEETING_PIN", 4),
+                dry_run=env_bool("VANGOGH_DISABLE_MEETING", False),
             ),
             on_flags_changed=self._on_meeting_flags_changed,
             on_log=lambda msg: self._append_log("meeting", msg),
@@ -178,10 +153,10 @@ class VanGoghConsole(App):
         self.controls = ControlsBridge(
             app=self,
             config=ControlsConfig(
-                running_led_pin=_env_int("VANGOGH_RUNNING_LED_PIN", 17),
-                shutdown_pin=_env_int("VANGOGH_SHUTDOWN_PIN", 22),
-                shutdown_hold_sec=_env_float("VANGOGH_SHUTDOWN_HOLD_SEC", 2.0),
-                dry_run=_env_bool("VANGOGH_DISABLE_CONTROLS", False),
+                running_led_pin=env_int("VANGOGH_RUNNING_LED_PIN", 17),
+                shutdown_pin=env_int("VANGOGH_SHUTDOWN_PIN", 22),
+                shutdown_hold_sec=env_float("VANGOGH_SHUTDOWN_HOLD_SEC", 2.0),
+                dry_run=env_bool("VANGOGH_DISABLE_CONTROLS", False),
             ),
             on_shutdown_requested=self._request_poweroff_shutdown,
             on_log=lambda msg: self._append_log("gpio", msg),
@@ -189,24 +164,24 @@ class VanGoghConsole(App):
         self.relays = RelayBridge(
             state=self.state,
             config=RelayConfig(
-                roger_pin=_env_int("VANGOGH_ROGER_RELAY_PIN", 5),
-                aux_pin=_env_int("VANGOGH_AUX_RELAY_PIN", 6),
-                active_high=_env_bool("VANGOGH_RELAY_ACTIVE_HIGH", False),
-                dry_run=_env_bool("VANGOGH_DISABLE_RELAYS", False),
+                roger_pin=env_int("VANGOGH_ROGER_RELAY_PIN", 5),
+                aux_pin=env_int("VANGOGH_AUX_RELAY_PIN", 6),
+                active_high=env_bool("VANGOGH_RELAY_ACTIVE_HIGH", False),
+                dry_run=env_bool("VANGOGH_DISABLE_RELAYS", False),
             ),
             on_log=lambda msg: self._append_log("relays", msg),
         )
         self.keypad = KeypadBridge(
             config=KeypadConfig(
-                lock_pin=_env_int("VANGOGH_LOCK_PIN", 13),
-                pulse_sec=_env_float("VANGOGH_LOCK_PULSE_SEC", 0.15),
-                dry_run=_env_bool("VANGOGH_DISABLE_KEYPAD", False),
+                lock_pin=env_int("VANGOGH_LOCK_PIN", 13),
+                pulse_sec=env_float("VANGOGH_LOCK_PULSE_SEC", 0.15),
+                dry_run=env_bool("VANGOGH_DISABLE_KEYPAD", False),
             ),
             on_log=lambda msg: self._append_log("keypad", msg),
         )
 
         self.api_host = os.environ.get("VANGOGH_API_HOST", "0.0.0.0").strip() or "0.0.0.0"
-        self.api_port = _env_int("VANGOGH_API_PORT", 8787)
+        self.api_port = env_int("VANGOGH_API_PORT", 8787)
         self.api_key = os.environ.get("VANGOGH_API_KEY") or None
         self.api = StateApiServer(
             state=self.state,
@@ -252,7 +227,7 @@ class VanGoghConsole(App):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Static("VAN GOGH BOX  |  BOOTING", id="banner")
+        yield Static("VanGogh Box  |  BOOTING", id="banner")
         yield CountBar(id="count-bar")
         with Horizontal(id="main"):
             with Vertical(id="left"):
@@ -450,7 +425,7 @@ class VanGoghConsole(App):
         self.api.broadcast_state()
 
         src = self.state.last_api_source or "none"
-        banner_bits = [f"VAN GOGH BOX  |  {mode}", f"LAST:{src}"]
+        banner_bits = [f"VanGogh Box  |  {mode}", f"LAST:{src}"]
         for spec in FLAG_SPECS:
             if spec.key in NOTIFICATION_KEYS:
                 continue
@@ -510,18 +485,7 @@ class VanGoghConsole(App):
 
 def main() -> None:
     """Load root-only env file when running as root and start the Textual app."""
-    env_file = Path("/etc/vangogh-box/env")
-    if env_file.is_file() and os.geteuid() == 0:
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            key = key.strip()
-            val = val.strip()
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-                val = val[1:-1]
-            os.environ.setdefault(key, val)
+    load_env_file()
 
     app = VanGoghConsole()
     app.run()

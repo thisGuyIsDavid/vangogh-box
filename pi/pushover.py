@@ -10,11 +10,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from config_env import DEFAULT_ENV_FILE, load_env_file
 
 OnPushoverLog = Callable[[str], None]
 
@@ -147,23 +148,8 @@ class PushoverClient:
             pass
 
 
-def _load_env_file(path: Path) -> None:
-    if not path.is_file() or os.geteuid() != 0:
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        key = key.strip()
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-            val = val[1:-1]
-        os.environ.setdefault(key, val)
-
-
 def main() -> None:
-    _load_env_file(Path("/etc/vangogh-box/env"))
+    load_env_file(DEFAULT_ENV_FILE)
     msg = " ".join(sys.argv[1:]).strip() or "Test notification from VanGogh Box"
     client = PushoverClient(on_log=lambda m: print(f"[pushover] {m}"))
     ok = client.send_sync(msg)

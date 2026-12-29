@@ -488,6 +488,7 @@ class BluezAncsReader:
         ns_path: str | None = None
         ds_path: str | None = None
         cp_path: str | None = None
+        last_diag: tuple[bool, tuple[str, ...]] | None = None
         self._attr_buf.clear()
         self._pending_meta.clear()
 
@@ -543,7 +544,7 @@ class BluezAncsReader:
                     self._set_ble_connected(True)
                     chars = {}
                     ns_path = ds_path = cp_path = None
-                    last_diag: tuple[bool, tuple[str, ...]] | None = None
+                    last_diag = None
                     try:
                         await self._call(
                             BLUEZ_SERVICE, dev_path, PROPERTIES_IFACE, "Set", "ssv",

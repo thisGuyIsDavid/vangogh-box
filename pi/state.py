@@ -8,6 +8,15 @@ def yn(value: bool) -> str:
     return "YES" if value else "NO"
 
 
+def _parse_notification_count(raw_count: object) -> int | None:
+    """Normalize a snapshot count to a non-negative int, or None if unsupported."""
+    if isinstance(raw_count, bool):
+        return 1 if raw_count else 0
+    if isinstance(raw_count, int):
+        return max(0, raw_count)
+    return None
+
+
 @dataclass(frozen=True)
 class FlagSpec:
     """Metadata describing a tracked boolean flag in BoxState."""
@@ -114,14 +123,21 @@ class BoxState:
         """Remove an active alert preview record by alert_id."""
         return self.active_alerts.pop(str(alert_id), None) is not None
 
+    def _drop_alerts_for_kinds(self, kinds: set[str]) -> None:
+        """Remove all active alert previews whose `kind` is in `kinds`."""
+        stale_ids = [
+            aid for aid, entry in self.active_alerts.items() if entry.get("kind") in kinds
+        ]
+        for aid in stale_ids:
+            self.active_alerts.pop(aid, None)
+
     def record_notification(self, key: str) -> dict[str, bool]:
         """Increment a notification counter and mark its flag active."""
         if key not in NOTIFICATION_KEYS:
             return {}
         self.notification_counts[key] = self.notification_counts.get(key, 0) + 1
-        was_active = bool(self.flags.get(key, False))
         self.flags[key] = True
-        return {key: True} if not was_active or self.notification_counts[key] > 0 else {}
+        return {key: True}
 
     def decrement_notification(self, key: str) -> dict[str, bool]:
         """Decrement a notification counter and clear its flag when it reaches zero."""
@@ -136,15 +152,12 @@ class BoxState:
     def sync_notifications(self, counts: dict[str, object]) -> dict[str, bool]:
         """Reconcile notification counts and flags against an authoritative phone snapshot."""
         changed: dict[str, bool] = {}
+        cleared_kinds: set[str] = set()
         for key in NOTIFICATION_KEYS:
             if key not in counts:
                 continue
-            raw_count = counts[key]
-            if isinstance(raw_count, bool):
-                new_count = 1 if raw_count else 0
-            elif isinstance(raw_count, int):
-                new_count = max(0, raw_count)
-            else:
+            new_count = _parse_notification_count(counts[key])
+            if new_count is None:
                 continue
 
             old_count = self.notification_counts.get(key, 0)
@@ -157,8 +170,9 @@ class BoxState:
             if new_count != old_count or new_active != old_active:
                 changed[key] = new_active
             if new_count == 0:
-                for aid in [k for k, v in self.active_alerts.items() if v.get("kind") == key]:
-                    self.active_alerts.pop(aid, None)
+                cleared_kinds.add(key)
+        if cleared_kinds:
+            self._drop_alerts_for_kinds(cleared_kinds)
         return changed
 
     def clear_notifications(
@@ -167,7 +181,6 @@ class BoxState:
     ) -> dict[str, bool]:
         """Clear notification flags, reset counts to zero, and drop matching alert previews."""
         targets = NOTIFICATION_KEYS if keys is None else tuple(keys)
-        target_set = set(targets)
         changed: dict[str, bool] = {}
         for key in targets:
             if key not in NOTIFICATION_KEYS:
@@ -178,13 +191,13 @@ class BoxState:
             self.flags[key] = False
             if had_count or was_active:
                 changed[key] = False
-        for aid in [k for k, v in self.active_alerts.items() if v.get("kind") in target_set]:
-            self.active_alerts.pop(aid, None)
+        self._drop_alerts_for_kinds(set(targets))
         return changed
 
     def apply_flags(self, patch: dict[str, object]) -> dict[str, bool]:
         """Apply boolean updates for known FLAG_KEYS and return only changed entries."""
         changed: dict[str, bool] = {}
+        cleared_kinds: set[str] = set()
         for key, value in patch.items():
             if key not in FLAG_KEYS or not isinstance(value, bool):
                 continue
@@ -193,10 +206,11 @@ class BoxState:
                 changed[key] = value
             if key in NOTIFICATION_KEYS and not value:
                 self.notification_counts[key] = 0
-                for aid in [k for k, v in self.active_alerts.items() if v.get("kind") == key]:
-                    self.active_alerts.pop(aid, None)
+                cleared_kinds.add(key)
             if key == "reminder" and not value:
                 self.active_reminder = None
+        if cleared_kinds:
+            self._drop_alerts_for_kinds(cleared_kinds)
         return changed
 
     def to_dict(self) -> dict[str, object]:

@@ -7,6 +7,7 @@ Raspberry Pi–based alert and device-state console that tracks real-world house
 Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicated modules:
 
 - `pi/state.py` — Single source of truth for flags (`FLAG_SPECS`, `FLAG_KEYS`, `FLAG_LABELS`, `FLAG_TTLS`), `NOTIFICATION_KEYS`, `yn()` formatting helper, and the `BoxState` dataclass (including `serial_alive` property sync, `mark_heartbeat()`, and `notification_counts`).
+- `pi/config_env.py` — Shared environment-parsing and root-only `/etc/vangogh-box/env` loader (`load_env_file`, `env_int`, `env_float`, `env_bool`) reused by `app.py`, `daemon.py`, and `pushover.py`.
 - `pi/app.py` — `VanGoghConsole` Textual TUI entrypoint coordinating all subsystems, dynamic mode-colored `#banner`, signal-safe shutdown, watchdog ticks, and cross-thread log/UI updates.
 - `pi/daemon.py` — `VanGoghDaemon` headless `asyncio` entrypoint (no Textual/TTY required) running the exact same subsystems, GPIO bridges, ANCS backend, watchdog/reminders, and HTTP/SSE web dashboard for `systemd`.
 - `pi/api_server.py` — `StateApiServer` asyncio HTTP server on port `8787` serving the live web display (`GET /`, `GET /events` SSE, `GET /state`), Quiz endpoints + HTTP `206` byte-range media streaming (`GET /quiz/decks`, `GET /quiz/next`, `POST /quiz/answer`, `GET /quiz/media/<file>`), and HMAC-authenticated control routes (`POST /state`, `POST /action/lock`) with header-only `X-VanGogh-Source` tracking.
@@ -101,6 +102,7 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_API_PORT` | `8787` | API listen port |
 | `VANGOGH_PIXEL_COUNT` | `8` | NeoPixel LED count |
 | `VANGOGH_PIXEL_PIN` | `18` | BCM GPIO pin for NeoPixels |
+| `VANGOGH_PIXEL_RGBW` | `true` | Set `false` for plain 3-channel RGB strips (default `true` = `SK6812_STRIP_GRBW` for Adafruit #2868) |
 | `VANGOGH_HALL_PIN` | `27` | BCM GPIO pin for Hall sensor (coffee coaster) |
 | `VANGOGH_DISABLE_HALL` | `false` | Set `1`/`true`/`yes`/`on` to force Hall dry-run |
 | `VANGOGH_MEETING_PIN` | `4` | BCM GPIO pin for `in_meeting` toggle button |
@@ -196,11 +198,11 @@ sudo ufw status verbose
 - **Power supply**: Single Anker supply rated for Raspberry Pi 4 powers the Pi, the Roger base, and a USB-to-barrel 5V adapter feeding the NeoPixel strip and Hall-effect sensor.
 - **Common ground**: The Seeed XIAO nRF52840 Sense, Raspberry Pi, NeoPixel strip, Hall sensor, all 6 relays (hobby boards), and keypad extension share a common ground.
 - **Relays & optocouplers**:
-  - **2-relay hobby board (3.3V module, Pi-controlled, active-low jumper, pinout `GND - IN1 - IN2 - 3.3V`)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `roger`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+  - **2-relay hobby board (5V coil / 3.3V logic, Pi-controlled, active-low, `JD-VCC`/`VCC` bridge OFF — `JD-VCC` = external `5V`, `VCC` = Pi `3.3V`, `GND` = common ground; `IN1`/`IN2` measured `~3.05V` idle)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `roger`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
   - **Keypad switching (PC817 optocoupler)**: Replaced the former 4-relay board for keypad communication (isolated connect-to-ground closure).
 - **Audio & USB path**: Computer → USB hub → USB-to-3.5mm adapter → 3.5mm splitter → Roger base audio-in. The Adafruit keypad connects to the computer through the same USB hub.
 - **Pi GPIO**:
-  - **GPIO 18**: NeoPixels (8 LEDs).
+  - **GPIO 18**: NeoPixels (8-LED Adafruit **#2868** RGBW Natural White ~4500K stick, `SK6812_STRIP_GRBW`).
   - **GPIO 27**: Hall-effect sensor (pull-up, custom magnetic coffee coaster).
   - **GPIO 4**: `in_meeting` toggle push button (internal pull-up; wire button **GPIO 4 ↔ GND**; confirm 1-Wire `dtoverlay=w1-gpio` is disabled in `/boot/firmware/config.txt`).
   - **GPIO 17**: Application-running status LED (HIGH while `VanGoghConsole` is running, LOW on clean shutdown; wire with a 220Ω–330Ω resistor to GND).
