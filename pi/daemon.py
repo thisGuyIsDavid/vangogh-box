@@ -14,6 +14,7 @@ from api_server import StateApiServer
 from gpio_controls import ControlsBridge, ControlsConfig
 from gpio_hall import HallConfig, HallSensorBridge
 from gpio_keypad import KeypadBridge, KeypadConfig
+from gpio_keypad_in import KeypadInputBridge, KeypadInputConfig
 from gpio_meeting import MeetingButtonBridge, MeetingButtonConfig
 from gpio_relays import RelayBridge, RelayConfig
 from pixels import PixelConfig, PixelController
@@ -103,6 +104,19 @@ class VanGoghDaemon:
                 dry_run=env_bool("VANGOGH_DISABLE_KEYPAD", False),
             ),
             on_log=lambda msg: self._append_log("keypad", msg),
+        )
+        self.keypad_in = KeypadInputBridge(
+            app=self,
+            state=self.state,
+            config=KeypadInputConfig(
+                dismiss_pin=env_int("VANGOGH_KP_DISMISS_PIN", 16),
+                meeting_off_pin=env_int("VANGOGH_KP_MEETING_OFF_PIN", 20),
+                alive_pin=env_int("VANGOGH_KP_ALIVE_PIN", 19),
+                roger_pin=env_int("VANGOGH_KP_ROGER_PIN", 0) or None,
+                dry_run=env_bool("VANGOGH_DISABLE_KEYPAD_IN", False),
+            ),
+            on_flags_changed=self._on_keypad_in_flags_changed,
+            on_log=lambda msg: self._append_log("keypad-in", msg),
         )
         self.sound = SoundMonitor(
             config=SoundConfig(
@@ -238,6 +252,9 @@ class VanGoghDaemon:
     def _on_meeting_flags_changed(self, changed: dict[str, bool]) -> None:
         self._sync_hardware_and_web(changed)
 
+    def _on_keypad_in_flags_changed(self, changed: dict[str, bool]) -> None:
+        self._sync_hardware_and_web(changed)
+
     def _handle_local_change(self, source: str, changed: dict[str, bool]) -> None:
         summary = ", ".join(f"{k}={yn(v)}" for k, v in changed.items())
         self._emit_event(source, f"State -> {summary}")
@@ -304,6 +321,7 @@ class VanGoghDaemon:
         await self.ancs.stop()
         self.hall.stop()
         self.meeting_btn.stop()
+        self.keypad_in.stop()
         self.keypad.stop()
         self.relays.stop()
         self.controls.stop()
@@ -333,6 +351,7 @@ class VanGoghDaemon:
         controls_status = self.controls.start()
         relays_status = self.relays.start()
         keypad_status = self.keypad.start()
+        keypad_in_status = self.keypad_in.start()
         sound_status = self.sound.start()
 
         try:
@@ -348,7 +367,7 @@ class VanGoghDaemon:
             "boot",
             f"Headless daemon | ANCS: {self.ancs_backend} | Pixels: {self.pixels.backend} | "
             f"Hall: {hall_status} | Meeting: {meeting_status} | Controls: {controls_status} | "
-            f"Relays: {relays_status} | Keypad: {keypad_status} | Sound: {sound_status} | "
+            f"Relays: {relays_status} | Keypad: {keypad_status} | KeypadIn: {keypad_in_status} | Sound: {sound_status} | "
             f"Pushover: {self.pushover.status} | Store: {store_status} | Quiz: {quiz_status}",
         )
         if restored:

@@ -88,6 +88,16 @@ Mode priority (highest to lowest):
   - `async pulse_lock() -> bool` — Fires a non-blocking momentary pulse (`pulse_sec`, default `0.15s`) to trigger the keypad's lock command, guarding against overlapping pulses.
   - `stop()` — Forces `lock_pin` LOW and closes the device.
 
+### `gpio_keypad_in.py`
+- `KeypadInputConfig(dismiss_pin=16, meeting_off_pin=20, alive_pin=19, roger_pin=None, pull_up=True, bounce_time=0.05, alive_cooldown_sec=1.0, dry_run=False)`
+- `KeypadInputBridge(app, state, config=None, on_flags_changed=None, on_dismiss=None, on_alive=None, on_log=None)`:
+  - `start() -> str` — Attaches `gpiozero.Button` listeners (`pull_up=True`) on the 3 active reversed PC817/PC847 optocoupler channels (plus optional `roger_pin` when set), or falls back cleanly to dry-run.
+  - `dismiss_pin` (`16`) — Calls `on_dismiss` (clears active `reminder` and unread notification alerts on the main thread).
+  - `meeting_off_pin` (`20`) — Sets `in_meeting=False` if currently active.
+  - `alive_pin` (`19`) — Updates `last_alive_mono` and invokes `on_alive` (rate-limited by `alive_cooldown_sec`).
+  - `roger_pin` (`None` by default) — Optional `state.flags["roger"]` toggle when `VANGOGH_KP_ROGER_PIN` is configured.
+  - `stop()` — Detaches callbacks and closes all initialized button devices.
+
 ### `ancs_common.py`
 - `classify_notification(category_id, category, app_id) -> str | None`: Shared ANCS-to-`FLAG_SPECS` classifier (specific app IDs checked before generic category IDs).
 - `is_removal_event(payload, msg) -> bool`: Detects explicit notification removal events (`event_id` in `(2, "removed")` or `action == "removed"`).

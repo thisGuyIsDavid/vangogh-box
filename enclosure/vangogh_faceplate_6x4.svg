@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="6.0in" height="4.0in" viewBox="0 0 432.000 288.000">
+  <title>VanGogh Box 6x4 Faceplate Draft (Vertical NeoPixel, Tucked Shutdown)</title>
+  <!-- CUT LAYER (solid black stroke, no fill) -->
+  <g id="cut-layer" fill="none" stroke="#000000" stroke-width="0.72">
+    <rect id="panel-outline" x="0" y="0" width="432.000" height="288.000" rx="8.640" ry="8.640"/>
+    <!-- NeoPixel mounting holes (0.090 in) -->
+    <circle id="neopixel-hole-1" cx="34.560" cy="68.400" r="3.240"/>
+    <circle id="neopixel-hole-2" cx="34.560" cy="140.400" r="3.240"/>
+    <!-- NeoPixel 8 LED apertures rotated 90 deg (0.196 x 0.160 in, 0.250 in pitch) -->
+    <rect id="neopixel-win-0" x="40.522" y="35.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-1" x="40.522" y="53.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-2" x="40.522" y="71.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-3" x="40.522" y="89.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-4" x="40.522" y="107.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-5" x="40.522" y="125.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-6" x="40.522" y="143.647" width="14.083" height="11.520"/>
+    <rect id="neopixel-win-7" x="40.522" y="161.647" width="14.083" height="11.520"/>
+    <!-- 8 horizontal label slots (1.220 x 0.160 in, 0.250 in pitch) -->
+    <rect id="label-slot-0" x="63.360" y="35.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-1" x="63.360" y="53.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-2" x="63.360" y="71.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-3" x="63.360" y="89.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-4" x="63.360" y="107.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-5" x="63.360" y="125.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-6" x="63.360" y="143.647" width="87.840" height="11.520"/>
+    <rect id="label-slot-7" x="63.360" y="161.647" width="87.840" height="11.520"/>
+    <!-- Shutdown button (0.6325 in dia) -->
+    <circle id="btn-shutdown" cx="92.880" cy="231.840" r="22.770"/>
+    <!-- Status LEDs (0.2262 in dia) -->
+    <circle id="led-power" cx="234.000" cy="68.400" r="8.143"/>
+    <circle id="led-running" cx="293.760" cy="68.400" r="8.143"/>
+    <!-- Roger 3-way override switch (0.265 in dia) -->
+    <circle id="switch-roger" cx="353.520" cy="68.400" r="9.540"/>
+    <!-- Mushroom buttons (22mm = 0.8661 in dia) -->
+    <circle id="btn-meeting" cx="228.960" cy="203.040" r="31.181"/>
+    <circle id="btn-lock" cx="358.560" cy="203.040" r="31.181"/>
+  </g>
+  <!-- REFERENCE GUIDES (remove or hide before cutting) -->
+  <g id="guides-non-cut" fill="none" stroke="#2563eb" stroke-width="0.6" stroke-dasharray="3,2">
+    <rect x="28.800" y="32.400" width="28.800" height="144.000"/>
+    <rect x="57.600" y="32.400" width="99.360" height="144.000"/>
+    <circle cx="228.960" cy="203.040" r="56.693"/>
+    <circle cx="358.560" cy="203.040" r="56.693"/>
+  </g>
+  <!-- LABELS (reference only) -->
+  <g id="labels-non-cut" fill="#334155" font-family="Helvetica, Arial, sans-serif" font-size="7" text-anchor="middle">
+    <text x="92.880" y="25.200">NEOPIXEL 8 RGBW (#2868) — 0.40" × 2.00"</text>
+    <text x="92.880" y="264.960">SHUTDOWN</text>
+    <text x="234.000" y="85.680">PWR</text>
+    <text x="293.760" y="85.680">RUN</text>
+    <text x="353.520" y="87.120">ROGER</text>
+    <text x="228.960" y="205.200">MEETING</text>
+    <text x="358.560" y="205.200">LOCK</text>
+  </g>
+</svg>

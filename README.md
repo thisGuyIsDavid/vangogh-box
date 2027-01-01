@@ -20,7 +20,8 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/gpio_meeting.py` — `MeetingButtonBridge` and `MeetingButtonConfig` toggling `in_meeting` on the UI thread from a pull-up push button on GPIO 4.
 - `pi/gpio_controls.py` — `ControlsBridge` and `ControlsConfig` driving the app-running LED output on GPIO 17 and a hold-to-shutdown push button on GPIO 22 (`systemctl poweroff`).
 - `pi/gpio_relays.py` — `RelayBridge` and `RelayConfig` driving the 2-relay hobby board (active-low default on pull-up GPIOs 5 and 6): Relay 1 (`roger_pin=5`) mirrors `roger` for Roger base power, Relay 2 (`aux_pin=6`) mirrors `aux_relay`.
-- `pi/gpio_keypad.py` — `KeypadBridge` and `KeypadConfig` sending a momentary active-high pulse on GPIO 13 (via a PC817 DIP-4 optocoupler) to trigger the keypad `lock` command; GPIO 12 is reserved as a spare digital I/O communicator pin.
+- `pi/gpio_keypad.py` — `KeypadBridge` and `KeypadConfig` sending a momentary active-high pulse on GPIO 13 (via a PC817 DIP-4 optocoupler) to trigger the keypad `lock` command.
+- `pi/gpio_keypad_in.py` — `KeypadInputBridge` and `KeypadInputConfig` listening to 3 optically isolated (reversed PC817 / PC847) keypad → Pi pulse inputs (`pull_up=True`): GPIO 16 (dismiss reminder / alerts), GPIO 20 (meeting light off), and GPIO 19 (proof-of-life activity pulse for future auto-lock). Optional 4th `roger` toggle pin (`VANGOGH_KP_ROGER_PIN`) is disabled by default.
 - `pi/reminders.py` — `ReminderScheduler` and `ReminderSpec` driving recurring monotonic desk reminders (default: `posture` every `30m`, active `7:00 AM–5:00 PM` local time) into the transient `reminder` flag and `active_reminder` message.
 - `pi/sound_monitor.py` — `SoundMonitor` and `SoundConfig` reading local raw PCM from a USB mic via `arecord` (default `plughw:CARD=B100,DEV=0`, zero network/cloud audio) and logging adaptive room-noise spikes (log-only first pass for threshold tuning).
 - `pi/pushover.py` — `PushoverClient` and `PushoverConfig` providing a lightweight stdlib-only async/sync helper for sending Pushover push notifications (mirroring to Apple Watch) via `VANGOGH_PUSHOVER_USER` and `VANGOGH_PUSHOVER_TOKEN`.
@@ -30,9 +31,11 @@ Hardware, serial, API, state, watchdog, and UI logic stay separated into dedicat
 - `pi/watchdog.py` — `StateWatchdog` expiring transient flags based on `FLAG_TTLS` without touching latched flags.
 - `pi/widgets/` — Textual widgets: `CountBar` (`counts.py`, large bold `Digits` readout bar below `#banner`), `ReminderBox` (`reminder.py`, standalone reminder panel above `FlagRack` in the left column), color-coded `FlagRack` (`flags.py`, showing `YES (N)` counts for notification flags), `PreviewBox` (`previews.py`, showing alert type, sender name, and message preview for active ANCS alerts), and single-tag color-coded `AlertFeed` (`feed.py`), exported from `__init__.py`.
 - `xiao/` — CircuitPython ANCS bridge firmware (`code.py`) for the Seeed XIAO nRF52840 Sense. See [`xiao/README.md`](xiao/README.md).
+- `macropad/` — CircuitPython firmware (`code.py`, `breakouts.py`) for the Adafruit MacroPad RP2040 + PCF8574 (`#5545`) I2C expander wired across the 5× PC817 optocouplers. See [`macropad/README.md`](macropad/README.md).
 - `bin/dev-tmux.sh` — Lifecycle launcher script (`start|restart|attach|stop|status|logs`) running under a root `tmux` session named `vangogh` (automatically stops `vangogh-box.service` first).
 - `bin/vangogh-box.service` — Ready-to-install `systemd` unit running headless `pi/daemon.py` on boot with automatic restart.
 - `bin/backup-state.sh` — WAL-safe SQLite backup script using Python's `sqlite3.Connection.backup()` with `PRAGMA integrity_check` and automatic rotation (keeps the latest `7` snapshots by default under `/var/backups/vangogh-box`).
+- `enclosure/` — Cricut-ready 6" × 4" faceplate draft (`vangogh_faceplate_6x4.svg`, `6in × 4in` at `72 pt/in` with separated `cut-layer` / `guides-non-cut` / `labels-non-cut`) and blueprint preview (`vangogh_faceplate_6x4_preview.png`).
 
 See [`pi/README.md`](pi/README.md) for module-level interfaces, callback contracts, ANCS classification rules, UI color coding, and NeoPixel mode priority.
 
@@ -118,6 +121,11 @@ Loaded by `bin/dev-tmux.sh` and by `pi/app.py` when running as root (`os.geteuid
 | `VANGOGH_LOCK_PIN` | `13` | BCM GPIO pin for keypad lock optocoupler (PC817) |
 | `VANGOGH_LOCK_PULSE_SEC` | `0.15` | Momentary pulse duration (seconds) for keypad lock |
 | `VANGOGH_DISABLE_KEYPAD` | `false` | Set `1`/`true`/`yes`/`on` to force keypad bridge dry-run |
+| `VANGOGH_KP_DISMISS_PIN` | `16` | BCM GPIO pin for keypad → Pi dismiss alerts / reminder pulse |
+| `VANGOGH_KP_MEETING_OFF_PIN` | `20` | BCM GPIO pin for keypad → Pi meeting light off pulse |
+| `VANGOGH_KP_ALIVE_PIN` | `19` | BCM GPIO pin for keypad → Pi proof-of-life activity pulse |
+| `VANGOGH_KP_ROGER_PIN` | *(unset / disabled)* | Optional BCM GPIO pin for keypad → Pi `roger` toggle pulse |
+| `VANGOGH_DISABLE_KEYPAD_IN` | `false` | Set `1`/`true`/`yes`/`on` to force keypad input bridge dry-run |
 | `VANGOGH_ANCS_BACKEND` | `xiao` | ANCS backend selector: `xiao` (USB serial) or `bluez` (onboard Pi BLE via `dbus-fast`) |
 | `VANGOGH_XIAO_PORT` | Seeed by-id path | Override serial device path for XIAO (when backend is `xiao`) |
 | `VANGOGH_BLE_ADAPTER` | `hci0` | BlueZ adapter name (when backend is `bluez`) |
@@ -198,20 +206,22 @@ sudo ufw status verbose
 - **Power supply**: Single Anker supply rated for Raspberry Pi 4 powers the Pi, the Roger base, and a USB-to-barrel 5V adapter feeding the NeoPixel strip and Hall-effect sensor.
 - **Common ground**: The Seeed XIAO nRF52840 Sense, Raspberry Pi, NeoPixel strip, Hall sensor, all 6 relays (hobby boards), and keypad extension share a common ground.
 - **Relays & optocouplers**:
-  - **2-relay hobby board (5V coil / 3.3V logic, Pi-controlled, active-low, `JD-VCC`/`VCC` bridge OFF — `JD-VCC` = external `5V`, `VCC` = Pi `3.3V`, `GND` = common ground; `IN1`/`IN2` measured `~3.05V` idle)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `roger`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
-  - **Keypad switching (PC817 optocoupler)**: Replaced the former 4-relay board for keypad communication (isolated connect-to-ground closure).
+  - **2-relay hobby board (5V coil / 3.3V logic, Pi-controlled, active-low, `JD-VCC`/`RY-VCC`–`VCC` bridge OFF — `JD-VCC`/`RY-VCC` = external `5V`, `VCC` = Pi `3.3V`, `GND` = common ground; `IN1`/`IN2` measured `~3.05V` idle)**: Moved off the XIAO onto pull-up **GPIO 5** (IN1 / Relay 1: Roger base power, mirrors `roger`) and **GPIO 6** (IN2 / Relay 2: `aux_relay`), so both relays stay safely **OFF** during Pi boot. The relay switches **power** to the Roger base only; the 3.5mm audio path is independent of the relay circuit.
+  - **Roger 3-way manual override switch (`ON–OFF–ON` SPDT center-off, `0.265"` hole)**: Wired on the **load side** (5V power feeding the Roger base, bypassing `GPIO 5`): `COM` → Roger `+5V`, Throw 1 (`AUTO`) → Relay `NO` (with Relay `COM` on `5V`), Center (`OFF`) → open, Throw 2 (`FORCE ON`) → `5V` directly.
+  - **Keypad switching (PC817 optocoupler + physical lock button)**: Replaced the former 4-relay board for keypad communication (isolated connect-to-ground closure). A dedicated `22 mm` (`40 mm` cap) mushroom button connects directly to the Adafruit keypad `LOCK`/`GND` lines in parallel with the PC817 output (no Pi GPIO needed).
 - **Audio & USB path**: Computer → USB hub → USB-to-3.5mm adapter → 3.5mm splitter → Roger base audio-in. The Adafruit keypad connects to the computer through the same USB hub.
 - **Pi GPIO**:
-  - **GPIO 18**: NeoPixels (8-LED Adafruit **#2868** RGBW Natural White ~4500K stick, `SK6812_STRIP_GRBW`).
+  - **GPIO 18**: NeoPixels (8-LED Adafruit **#2868** RGBW Natural White ~4500K stick, `SK6812_STRIP_GRBW`, mounted vertically `0.40" × 2.00"` on the 6" × 4" faceplate next to eight `1.22" × 0.16"` horizontal label slots).
   - **GPIO 27**: Hall-effect sensor (pull-up, custom magnetic coffee coaster).
-  - **GPIO 4**: `in_meeting` toggle push button (internal pull-up; wire button **GPIO 4 ↔ GND**; confirm 1-Wire `dtoverlay=w1-gpio` is disabled in `/boot/firmware/config.txt`).
-  - **GPIO 17**: Application-running status LED (HIGH while `VanGoghConsole` is running, LOW on clean shutdown; wire with a 220Ω–330Ω resistor to GND).
-  - **3.3V rail**: Hardwired device-powered LED (3.3V → resistor → LED → GND; no software control).
-  - **GPIO 22**: Full Raspberry Pi shutdown button (internal pull-up; wire button **GPIO 22 ↔ GND**; hold `2.0s` to avoid accidental taps and trigger `systemctl poweroff`). Optional: `dtoverlay=gpio-shutdown,gpio_pin=22` can be used instead if shutdown should work even when the app isn't running.
+  - **GPIO 4**: `in_meeting` toggle push button (`22 mm` hole / `40 mm` cap mushroom button; internal pull-up; wire button **GPIO 4 ↔ GND**; confirm 1-Wire `dtoverlay=w1-gpio` is disabled in `/boot/firmware/config.txt`).
+  - **GPIO 17**: Application-running status LED (`0.2262"` hole; HIGH while `VanGoghConsole`/`VanGoghDaemon` is running, LOW on clean shutdown; wire with a 220Ω–330Ω resistor to GND).
+  - **3.3V rail**: Hardwired device-powered LED (`0.2262"` hole; 3.3V → resistor → LED → GND; no software control).
+  - **GPIO 22**: Full Raspberry Pi shutdown button (`0.6325"` hole; tucked beneath the NeoPixel column; internal pull-up; wire button **GPIO 22 ↔ GND**; hold `2.0s` to avoid accidental taps and trigger `systemctl poweroff`). Optional: `dtoverlay=gpio-shutdown,gpio_pin=22` can be used instead if shutdown should work even when the app isn't running.
   - **GPIO 5**: Relay 1 (active-low, pull-up at boot) — Roger base power (mirrors `roger`).
   - **GPIO 6**: Relay 2 (active-low, pull-up at boot) — auxiliary relay (mirrors `aux_relay`).
   - **GPIO 13**: Keypad `lock` output (default pull-down at boot) driving a **PC817** DIP-4 optocoupler (`Pin 1` ← GPIO 13 via `330Ω`, `Pin 2` ← Pi GND; `Pin 4` → keypad `LOCK` input, `Pin 3` → keypad `GND`; momentary `0.15s` active-high pulse via `POST /action/lock`; keep as plain digital I/O).
-  - **GPIO 12**: Reserved spare keypad communicator pin (keep as plain digital I/O since hardware `PWM0` is used on `GPIO 18` for NeoPixels).
+  - **GPIO 16, 20, 19**: Keypad → Pi optically isolated pulse inputs via reversed **PC817** optocouplers driven active-LOW by the **Adafruit PCF8574 (`#5545`)** open-drain expander (PCF8574 `VCC` → `330Ω` → Pin 1 `+`, PCF8574 pin `0`/`1`/`2` → Pin 2 `-`; Pi GPIO w/ internal `pull_up=True` → Pin 4, Pi `GND` → Pin 3): `16` = dismiss reminder / alerts, `20` = `in_meeting` off, `19` = proof-of-life activity pulse. *(Optional `roger` toggle pin removed to save physical space.)*
+  - **GPIO 12**: Reserved spare **Pi → keypad** optically isolated output (input to the keypad; PC817 `Pin 1` ← GPIO 12 via `330Ω`, `Pin 2` ← Pi GND; `Pin 4` → keypad input, `Pin 3` → keypad `GND`; unassigned in software; keep as plain digital I/O since hardware `PWM0` is used on `GPIO 18` for NeoPixels).
 - **Breakout & Protoboard Wire-Color Map** (**CZH-LABS D-1133** HAT on Pi + **ElectroCookie** protoboard with blue 2-pin 5V power jack at bottom and red 4-channel 3.3V ↔ 5V logic-level shifter):
   - **Power / Ground**: Red (ElectroCookie) = external **5V** (HV side); White = **3.3V** from Pi (LV side); Black = **GND**.
   - **7-pin header** (Pi HAT ↔ ElectroCookie; GND leftmost, 3.3V rightmost):
